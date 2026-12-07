@@ -1,0 +1,16 @@
+# Dependencies and builds
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local settings
+.env
+.DS_Store
+PLAN.md
+assets/logo.jpg

@@ -1,0 +1,19 @@
+# Only the sources the image needs go into the build context.
+.git
+.gitignore
+.dockerignore
+Dockerfile
+docker-compose.yml
+**/.DS_Store
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/.venv
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+backend/tests
+assets
+PLAN.md
+README.md
+LICENSE

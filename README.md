@@ -1,9 +1,19 @@
-# LlamaBarn
+<p align="center">
+  <img src="assets/logo.png" alt="LlamaBarn Logo" width="220" height="220" />
+</p>
 
-**A lightweight, self-hosted control panel to pull, tune, and manage your local Ollama models — no Modelfiles, no chat bloat.**
+<h1 align="center">LlamaBarn</h1>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white)](Dockerfile)
+<p align="center">
+  <strong>A lightweight, self-hosted control panel to pull, tune, and manage your local Ollama models — no Modelfiles, no chat bloat.</strong>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-blue.svg" alt="License: AGPL-3.0"></a>
+  <a href="Dockerfile"><img src="https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker&logoColor=white" alt="Docker Ready"></a>
+</p>
+
+---
 
 If you already interact with your local models through coding agents, IDEs, or APIs, you don't need a massive chat suite just to bump `num_ctx` to 32K, download a GGUF from Hugging Face, or free up your VRAM. **LlamaBarn** gives you a single, fast dashboard to manage your Ollama instance without touching a `Modelfile`.
 
@@ -31,7 +41,7 @@ To keep the tool fast, focused, and easy to maintain, LlamaBarn intentionally ex
 
 1. Clone the repository:
    ```bash
-   git clone [https://github.com/](https://github.com/)<your-username>/llamabarn.git
+   git clone https://github.com/antoniocab/llamabarn.git
    cd llamabarn
    ```
 
@@ -45,7 +55,7 @@ To keep the tool fast, focused, and easy to maintain, LlamaBarn intentionally ex
 If your Ollama server runs on another machine in your LAN, pass its address via environment variable:
 
 ```bash
-OLLAMA_URL=[http://192.168.1.50:11434](http://192.168.1.50:11434) docker compose up -d
+OLLAMA_URL=http://192.168.1.50:11434 docker compose up -d
 ```
 
 ### `docker-compose.yml` Reference
@@ -58,7 +68,7 @@ services:
     ports:
       - "8080:8080"
     environment:
-      - OLLAMA_URL=${OLLAMA_URL:-[http://host.docker.internal:11434](http://host.docker.internal:11434)}
+      - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
@@ -79,7 +89,7 @@ services:
 cd backend
 python -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 OLLAMA_URL=http://localhost:11434 uvicorn app.main:app --reload --port 8080
 ```
 
@@ -105,4 +115,4 @@ npm run dev
 
 ## License
 
-MIT — see [LICENSE](LICENSE) for details.
+GNU Affero General Public License v3.0 (AGPL-3.0) — see [LICENSE](LICENSE) for details.

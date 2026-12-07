@@ -1,0 +1,392 @@
+@import "tailwindcss";
+
+/*
+ * LlamaBarn is dark only: a navy barn at night, lit by the ember orange of the
+ * logo. Surfaces step up from the night sky (page) to the stall (cards and
+ * dialogs); rails are the lines between them; hay is secondary text.
+ */
+@theme {
+  --color-*: initial;
+  --color-night: #0b0f19;
+  --color-stall: #10172a;
+  --color-stall-raised: #172036;
+  --color-rail: #1f2a42;
+  --color-rail-strong: #2c3a57;
+  --color-ink: #e8edf5;
+  --color-hay: #91a0b3;
+  --color-hay-dim: #7d8ca3;
+  --color-ember: #f97316;
+  --color-steel: #5a6c8c;
+  --color-sprout: #3dd68c;
+  --color-alarm: #ff6b78;
+
+  --font-sans: "Outfit Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "DM Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    accent-color: var(--color-ember);
+    scrollbar-color: var(--color-rail-strong) transparent;
+    background-color: var(--color-night);
+    /* Keep focused and scrolled-to elements clear of the sticky header. */
+    scroll-padding-top: 5rem;
+  }
+
+  body {
+    min-height: 100dvh;
+    background-color: var(--color-night);
+    color: var(--color-ink);
+    font-size: 0.9375rem;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ember);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+
+  ::selection {
+    background-color: rgb(249 115 22 / 0.35);
+  }
+}
+
+/* Dialogs: .modal is centred, .drawer comes in from the right. */
+@layer components {
+  .modal,
+  .drawer {
+    padding: 0;
+    max-width: none;
+    border: 1px solid var(--color-rail-strong);
+    background-color: var(--color-stall);
+    color: var(--color-ink);
+    box-shadow: 0 32px 80px -24px rgb(0 0 0 / 0.75);
+  }
+
+  .modal {
+    width: min(34rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    margin: auto;
+    border-radius: 1rem;
+    overflow-y: auto;
+  }
+
+  .drawer {
+    width: min(31rem, 100vw);
+    height: 100dvh;
+    max-height: none;
+    margin: 0 0 0 auto;
+    border-width: 0 0 0 1px;
+    overflow: hidden;
+  }
+
+  .drawer[open] {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Keep scrolling inside a dialog, and off the page underneath it. */
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+}
+
+/* Opening and closing. Browsers without `overlay` close at once. */
+.modal,
+.drawer {
+  opacity: 0;
+  transition-property: opacity, translate, display, overlay;
+  transition-duration: 0.2s;
+  transition-timing-function: cubic-bezier(0.2, 0.8, 0.2, 1);
+  transition-behavior: allow-discrete;
+}
+
+.modal[open],
+.drawer[open] {
+  opacity: 1;
+}
+
+@starting-style {
+  .modal[open],
+  .drawer[open] {
+    opacity: 0;
+  }
+}
+
+.modal::backdrop,
+.drawer::backdrop {
+  background-color: rgb(4 6 12 / 0);
+  transition-property: background-color, display, overlay;
+  transition-duration: 0.2s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+.modal[open]::backdrop,
+.drawer[open]::backdrop {
+  background-color: rgb(4 6 12 / 0.72);
+}
+
+@starting-style {
+  .modal[open]::backdrop,
+  .drawer[open]::backdrop {
+    background-color: rgb(4 6 12 / 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .modal {
+    translate: 0 0.75rem;
+  }
+
+  .drawer {
+    translate: 3rem 0;
+    transition-duration: 0.25s;
+  }
+
+  .modal[open],
+  .drawer[open] {
+    translate: 0 0;
+  }
+
+  @starting-style {
+    .modal[open] {
+      translate: 0 0.75rem;
+    }
+
+    .drawer[open] {
+      translate: 3rem 0;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .modal,
+  .drawer,
+  .modal::backdrop,
+  .drawer::backdrop {
+    transition-duration: 0.1s;
+  }
+
+  .animate-pulse,
+  .animate-spin {
+    animation: none;
+  }
+}
+
+/*
+ * Range inputs drawn as the faders of a mixing desk, like the ones in the
+ * logo. --fill (set inline) is how far the fader is pushed. data-unset marks
+ * a value the model leaves to Ollama: the cap shows Ollama's default, dimmed.
+ */
+.fader {
+  --track-size: 4px;
+  --cap-width: 12px;
+  --cap-height: 22px;
+  --track-color: var(--color-rail-strong);
+  --fill-color: var(--color-ember);
+  --cap-color: #dfe5ee;
+
+  appearance: none;
+  display: block;
+  inline-size: 100%;
+  block-size: 2rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.fader[data-unset] {
+  --fill-color: var(--color-steel);
+  --cap-color: var(--color-hay);
+}
+
+.fader:focus-visible {
+  outline: none;
+}
+
+.fader::-webkit-slider-runnable-track {
+  block-size: var(--track-size);
+  border: 0;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--fill-color) var(--fill, 50%),
+    var(--track-color) var(--fill, 50%)
+  );
+}
+
+.fader::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--cap-width);
+  block-size: var(--cap-height);
+  margin-block-start: calc((var(--track-size) - var(--cap-height)) / 2);
+  border: 0;
+  border-radius: 3px;
+  background: linear-gradient(
+    to right,
+    var(--cap-color) calc(50% - 1px),
+    var(--color-night) calc(50% - 1px) calc(50% + 1px),
+    var(--cap-color) calc(50% + 1px)
+  );
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
+}
+
+.fader:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--color-ember);
+  outline-offset: 3px;
+}
+
+.fader::-moz-range-track {
+  block-size: var(--track-size);
+  border: 0;
+  border-radius: 2px;
+  background: var(--track-color);
+}
+
+.fader::-moz-range-progress {
+  block-size: var(--track-size);
+  border-radius: 2px;
+  background: var(--fill-color);
+}
+
+.fader::-moz-range-thumb {
+  inline-size: var(--cap-width);
+  block-size: var(--cap-height);
+  border: 0;
+  border-radius: 3px;
+  background: linear-gradient(
+    to right,
+    var(--cap-color) calc(50% - 1px),
+    var(--color-night) calc(50% - 1px) calc(50% + 1px),
+    var(--cap-color) calc(50% + 1px)
+  );
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.6);
+}
+
+.fader:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--color-ember);
+  outline-offset: 3px;
+}
+
+/* Download progress. Without a total yet it is indeterminate. */
+.bar {
+  appearance: none;
+  display: block;
+  inline-size: 100%;
+  block-size: 8px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background-color: var(--color-rail-strong);
+  color: var(--color-ember);
+}
+
+.bar::-webkit-progress-bar {
+  border-radius: 4px;
+  background-color: var(--color-rail-strong);
+}
+
+.bar::-webkit-progress-value {
+  border-radius: 4px;
+  background-color: var(--color-ember);
+  transition: inline-size 0.2s ease-out;
+}
+
+.bar::-moz-progress-bar {
+  border-radius: 4px;
+  background-color: var(--color-ember);
+}
+
+.bar:indeterminate {
+  background-image: linear-gradient(
+    to right,
+    var(--color-rail-strong) 0%,
+    rgb(249 115 22 / 0.7) 50%,
+    var(--color-rail-strong) 100%
+  );
+  background-size: 200% 100%;
+}
+
+.bar:indeterminate::-webkit-progress-bar {
+  background: transparent;
+}
+
+.bar:indeterminate::-moz-progress-bar {
+  background: transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bar:indeterminate {
+    animation: bar-sweep 1.4s linear infinite;
+  }
+}
+
+@keyframes bar-sweep {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
+  }
+}
+
+/* Notifications: a manual popover in the bottom right corner. */
+.toasts {
+  position: fixed;
+  inset: auto 1rem 1rem auto;
+  inline-size: min(24rem, calc(100vw - 2rem));
+  block-size: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  overflow: visible;
+}
+
+.toasts:popover-open {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .toast {
+    animation: toast-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    translate: 0 0.5rem;
+  }
+}
+
+/* A model that was just saved or pulled glows once in the table. */
+.row-new {
+  animation: row-new 2.4s ease-out;
+}
+
+@keyframes row-new {
+  from {
+    background-color: rgb(249 115 22 / 0.18);
+  }
+}
