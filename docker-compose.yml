@@ -1,6 +1,7 @@
 services:
   llamabarn:
     build: .
+    pull_policy: build
     container_name: llamabarn
     ports:
       - "11450:11450"
