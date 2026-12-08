@@ -17,8 +17,9 @@
 
 If you already interact with your local models through coding agents, IDEs, or APIs, you don't need a massive chat suite just to bump `num_ctx` to 32K, download a GGUF from Hugging Face, or free up your VRAM. **LlamaBarn** gives you a single, fast dashboard to manage your Ollama servers without touching a `Modelfile`.
 
-<!-- TODO: Replace with a screenshot or short GIF of the dashboard once v1 is running -->
-<!-- ![LlamaBarn Dashboard](docs/screenshot.png) -->
+<p align="center">
+  <img src="docs/screenshots/dashboard.png" alt="The LlamaBarn dashboard: the models in memory on GPU Server with their GPU and RAM use, above the list of installed models" width="1280">
+</p>
 
 ## Features
 
@@ -31,6 +32,14 @@ If you already interact with your local models through coding agents, IDEs, or A
 - **Wake-on-LAN:** Switch on a sleeping GPU workstation from the dashboard and watch it come online.
 - **Open in Chat:** Give a server the URL of your chat app (e.g., Open WebUI) and jump from any model, or a variant you just saved, straight into it.
 - **Single Lightweight Container:** One Docker image serving both the FastAPI proxy and the static React UI—saved servers live in a small JSON file, zero external databases required.
+
+<p align="center">
+  <img src="docs/screenshots/tuner.png" alt="The tuner for qwen3:32b with the Coding preset applied: context length with a VRAM warning, the temperature and top P sliders, and the name of the variant to save" width="480">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/pull.png" alt="A pull of qwen3:14b to GPU Server at 14 percent: 560 MB of 4.0 GB at 79.4 MB/s, about 43 seconds left" width="608">
+</p>
 
 ## What LlamaBarn is NOT
 
@@ -55,7 +64,15 @@ To keep the tool fast, focused, and easy to maintain, LlamaBarn intentionally ex
 
 3. Open `http://localhost:11450` in your browser. With no server saved yet, a short wizard asks for the first one: a name, its URL (e.g. `http://192.168.1.50:11434`), a color, and optionally a chat URL and Wake-on-LAN details. **Test Connection** checks it before you save.
 
+<p align="center">
+  <img src="docs/screenshots/welcome.png" alt="The welcome wizard: a server named GPU Server at http://192.168.1.50:11434 after a successful connection test, the accent colors, the chat URL, and the collapsed Wake-on-LAN settings" width="420">
+</p>
+
 Add more servers later from the server menu at the top (**Add Connection**), where each one can also be edited or removed. They are saved in `./data/connections.json`, which the compose file mounts, so they survive rebuilds and upgrades.
+
+<p align="center">
+  <img src="docs/screenshots/servers.png" alt="The server menu: GPU Server and Laptop online, Workstation offline with a Wake Server button, and Add Connection" width="649">
+</p>
 
 **Ollama on the same machine as Docker?** Use `http://host.docker.internal:11434` (the wizard offers it). On Linux, start Ollama with `OLLAMA_HOST=0.0.0.0` so it accepts connections from the container.
 
@@ -116,6 +133,10 @@ LlamaBarn can switch on a machine that is asleep or off, so a GPU workstation do
 1. Enable Wake-on-LAN in the machine's BIOS/UEFI and on its network adapter.
 2. In LlamaBarn, edit the server and open **Wake-on-LAN (Optional)**: enter its MAC address (`AA:BB:CC:DD:EE:FF`) and, if needed, your network's broadcast address (e.g. `192.168.1.255`; `255.255.255.255` by default).
 3. When the server is offline, **Wake Server** (on its page or in the server menu) sends the magic packet (UDP, port 9), then checks every 3 seconds for up to a minute.
+
+<p align="center">
+  <img src="docs/screenshots/wake.png" alt="Waking up Workstation: a Wake-on-LAN packet sent to AA:BB:CC:DD:EE:FF, a check every 3 seconds, 7 of 60 seconds gone, and Stop waiting" width="816">
+</p>
 
 The packet is a broadcast, so LlamaBarn has to be on the same network as the machine. Docker's default bridge network keeps broadcasts inside: on a Linux host, uncomment `network_mode: host` in `docker-compose.yml` and remove `ports:` (LlamaBarn then listens on the host's port 11450). Broadcasts don't cross routers or most VPNs either.
 

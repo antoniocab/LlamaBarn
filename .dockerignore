@@ -15,6 +15,7 @@ docker-compose.yml
 backend/tests
 data
 assets
+docs
 PLAN.md
 README.md
 LICENSE
