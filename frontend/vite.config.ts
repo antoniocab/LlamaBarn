@@ -8,7 +8,7 @@ export default defineConfig({
   server: {
     // During development the API runs separately (see backend/); forward /api to it.
     proxy: {
-      '/api': 'http://localhost:8080',
+      '/api': 'http://localhost:11450',
     },
   },
 })

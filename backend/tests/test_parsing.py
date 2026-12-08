@@ -94,4 +94,4 @@ def test_settings_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = Settings.from_env()
 
     assert settings.ollama_url == "http://host.docker.internal:11434"
-    assert settings.port == 8080
+    assert settings.port == 11450

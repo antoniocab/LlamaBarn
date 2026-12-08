@@ -50,7 +50,7 @@ To keep the tool fast, focused, and easy to maintain, LlamaBarn intentionally ex
    docker compose up -d --build
    ```
 
-3. Open `http://localhost:8080` in your browser.
+3. Open `http://localhost:11450` in your browser.
 
 If your Ollama server runs on another machine in your LAN, pass its address via environment variable:
 
@@ -66,7 +66,7 @@ services:
     build: .
     container_name: llamabarn
     ports:
-      - "8080:8080"
+      - "11450:11450"
     environment:
       - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
     extra_hosts:
@@ -79,7 +79,7 @@ services:
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `OLLAMA_URL` | `http://host.docker.internal:11434` | Base URL of your target Ollama instance. |
-| `PORT` | `8080` | Port exposed by the LlamaBarn web server. |
+| `PORT` | `11450` | Port exposed by the LlamaBarn web server. |
 
 ## Local Development
 
@@ -90,7 +90,7 @@ cd backend
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
-OLLAMA_URL=http://localhost:11434 uvicorn app.main:app --reload --port 8080
+OLLAMA_URL=http://localhost:11434 uvicorn app.main:app --reload --port 11450
 ```
 
 Run tests:

@@ -3,7 +3,7 @@ services:
     build: .
     container_name: llamabarn
     ports:
-      - "8080:8080"
+      - "11450:11450"
     environment:
       - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
     extra_hosts:

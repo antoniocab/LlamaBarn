@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 DEFAULT_OLLAMA_URL = "http://host.docker.internal:11434"
-DEFAULT_PORT = 8080
+DEFAULT_PORT = 11450
 
 # The built UI sits at the same place relative to this file in the repository
 # and in the Docker image: <root>/frontend/dist.
