@@ -108,3 +108,31 @@ export const ResetIcon = (props: IconProps) => (
     <path d="m8.5 5.5-4 4 4 4" />
   </Icon>
 )
+
+export const PlusIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 5v14M5 12h14" />
+  </Icon>
+)
+
+export const ExternalIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M14 4.5h5.5V10" />
+    <path d="M19.5 4.5 11 13" />
+    <path d="M18 14v4.5a1 1 0 0 1-1 1H5.5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1H10" />
+  </Icon>
+)
+
+export const PencilIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M14.5 5.5 18.5 9.5" />
+    <path d="M4.5 19.5 5.5 15 16 4.5a1.4 1.4 0 0 1 2 0l1.5 1.5a1.4 1.4 0 0 1 0 2L9 18.5z" />
+  </Icon>
+)
+
+export const PowerIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 3.5v8" />
+    <path d="M7 6.5a7.5 7.5 0 1 0 10 0" />
+  </Icon>
+)

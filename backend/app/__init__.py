@@ -1,3 +1,3 @@
-"""LlamaBarn: a lightweight control panel for a local Ollama server."""
+"""LlamaBarn: a lightweight control panel for the Ollama servers on your network."""
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

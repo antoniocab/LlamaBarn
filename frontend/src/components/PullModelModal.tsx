@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { formatBytes, formatDuration, formatRate, MODEL_NAME } from '../lib/format'
-import { describePullStatus, pullPercent, type PullState } from '../lib/usePull'
+import { describePullStatus, pullPercent, type PullState, type PullTarget } from '../lib/usePull'
 import { AlertIcon, CheckIcon, CloseIcon, DownloadIcon } from './icons'
 import { Modal } from './Modal'
+import { ColorDot } from './NodeIdentity'
 import { buttonClass, inputClass } from './ui'
 
 const EXAMPLES = ['qwen3:8b', 'gemma3:4b', 'hf.co/unsloth/Qwen3-8B-GGUF:Q4_K_M']
@@ -10,6 +11,8 @@ const EXAMPLES = ['qwen3:8b', 'gemma3:4b', 'hf.co/unsloth/Qwen3-8B-GGUF:Q4_K_M']
 interface PullModelModalProps {
   open: boolean
   onClose: () => void
+  /** Where a new download goes: the server chosen in the header. */
+  target: PullTarget
   pull: PullState
   onStart: (model: string) => void
   onCancel: () => void
@@ -17,7 +20,7 @@ interface PullModelModalProps {
   onReset: () => void
 }
 
-export function PullModelModal({ open, onClose, pull, onStart, onCancel, onReset }: PullModelModalProps) {
+export function PullModelModal({ open, onClose, target, pull, onStart, onCancel, onReset }: PullModelModalProps) {
   const titleId = useId()
   const inputId = useId()
   const helpId = useId()
@@ -42,6 +45,8 @@ export function PullModelModal({ open, onClose, pull, onStart, onCancel, onReset
       ? null
       : 'Model names have no spaces: letters, digits and . _ - : / only.'
   const running = pull.phase === 'running'
+  // A download that started earlier stays with its own server.
+  const server = pull.phase === 'idle' ? target : pull.connection
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
@@ -56,10 +61,15 @@ export function PullModelModal({ open, onClose, pull, onStart, onCancel, onReset
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
             <h1 id={titleId} className="text-lg font-semibold text-ink">
-              Pull a model
+              Pull a model to {server.name}
             </h1>
             <p className="mt-1 text-hay">
-              Download a model from the Ollama library or from Hugging Face to the Ollama server.
+              Download a model from the Ollama library or from Hugging Face to{' '}
+              <span className="inline-flex items-center gap-1.5 text-ink">
+                <ColorDot color={server.color} size={8} />
+                {server.name}
+              </span>
+              .
             </p>
           </div>
           <button type="button" className={`${buttonClass.icon} -mt-1 -mr-2`} onClick={onClose} aria-label="Close">
@@ -155,7 +165,7 @@ function PullProgress({ pull, onCancel, onReset, onClose }: PullProgressProps) {
         </div>
         <progress
           className="bar mt-2.5"
-          aria-label={`Download progress for ${pull.model}`}
+          aria-label={`Download progress for ${pull.model} to ${pull.connection.name}`}
           max={100}
           value={percent ?? undefined}
         />
@@ -198,20 +208,22 @@ function PullProgress({ pull, onCancel, onReset, onClose }: PullProgressProps) {
         <p role="status" className="flex gap-2 rounded-lg border border-sprout/30 bg-sprout/10 p-3 text-ink">
           <CheckIcon className="mt-0.5 shrink-0 text-sprout" />
           <span>
-            <span className="font-mono [overflow-wrap:anywhere]">{pull.model}</span> is ready to use.
+            <span className="font-mono [overflow-wrap:anywhere]">{pull.model}</span> is ready to use on{' '}
+            {pull.connection.name}.
           </span>
         </p>
       ) : pull.phase === 'cancelled' ? (
         <p role="status" className="rounded-lg border border-rail-strong bg-stall-raised p-3 text-hay">
-          Download of <span className="font-mono text-ink [overflow-wrap:anywhere]">{pull.model}</span> cancelled.
-          Pulling it again resumes from the parts already downloaded.
+          Download of <span className="font-mono text-ink [overflow-wrap:anywhere]">{pull.model}</span> to{' '}
+          {pull.connection.name} cancelled. Pulling it again resumes from the parts already downloaded.
         </p>
       ) : (
         <div role="alert" className="flex gap-2 rounded-lg border border-alarm/40 bg-alarm/10 p-3 text-[#ffc2c8]">
           <AlertIcon className="mt-0.5 shrink-0" />
           <div className="min-w-0">
             <p>
-              Couldn’t pull <span className="font-mono [overflow-wrap:anywhere]">{pull.model}</span>.
+              Couldn’t pull <span className="font-mono [overflow-wrap:anywhere]">{pull.model}</span> to{' '}
+              {pull.connection.name}.
             </p>
             <p className="mt-1 text-sm [overflow-wrap:anywhere]">{pull.message}</p>
           </div>

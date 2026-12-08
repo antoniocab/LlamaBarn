@@ -11,15 +11,14 @@ export interface RunningSnapshot {
 }
 
 interface ActiveMemoryBarProps {
+  /** null until the server first answers */
   running: RunningSnapshot | null
-  /** null until the first health check answers */
-  connected: boolean | null
   unloading: ReadonlySet<string>
   onUnload: (name: string) => void
 }
 
 /** Models loaded in memory right now, refreshed by the caller every few seconds. */
-export function ActiveMemoryBar({ running, connected, unloading, onUnload }: ActiveMemoryBarProps) {
+export function ActiveMemoryBar({ running, unloading, onUnload }: ActiveMemoryBarProps) {
   const models = running?.data.models ?? []
   const counting = models.some((model) => model.expires_in !== null)
   const [now, setNow] = useState(() => Date.now())
@@ -41,9 +40,7 @@ export function ActiveMemoryBar({ running, connected, unloading, onUnload }: Act
         {running && models.length > 0 && <Totals data={running.data} />}
       </div>
 
-      {connected === false ? (
-        <Notice>Memory use shows up here once Ollama is reachable again.</Notice>
-      ) : !running ? (
+      {!running ? (
         <ul className="mt-3 grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,20rem),1fr))]" aria-hidden="true">
           <li className="h-[9.5rem] animate-pulse rounded-xl border border-rail bg-stall" />
         </ul>

@@ -1,8 +1,8 @@
 """Async client for the Ollama HTTP API.
 
-Every call goes to the one server set in OLLAMA_URL: the browser never picks the
-target. Network failures become `OllamaUnavailable` and Ollama's own error
-answers become `OllamaError`, which the API layer turns into JSON responses.
+Each call goes to one of the saved connections; the browser only names it by
+id. Network failures become `OllamaUnavailable` and Ollama's own error answers
+become `OllamaError`, which the API layer turns into JSON responses.
 """
 
 from __future__ import annotations
@@ -15,8 +15,10 @@ from typing import Any
 
 import httpx
 
+from .connections import redact_url
+from .probe import describe_transport_error
+
 DEFAULT_TIMEOUT = httpx.Timeout(30.0, connect=5.0)
-HEALTH_TIMEOUT = httpx.Timeout(3.0)
 # Creating a variant only writes a manifest and a small params layer, but give
 # slow disks plenty of room.
 CREATE_TIMEOUT = httpx.Timeout(600.0, connect=5.0)
@@ -42,22 +44,12 @@ class OllamaError(Exception):
 
 
 class OllamaClient:
-    def __init__(
-        self,
-        base_url: str,
-        *,
-        display_url: str | None = None,
-        transport: httpx.AsyncBaseTransport | None = None,
-    ) -> None:
-        self.display_url = display_url or base_url
-        self._http = httpx.AsyncClient(base_url=base_url, timeout=DEFAULT_TIMEOUT, transport=transport)
+    """Calls to one Ollama server, over the HTTP client the whole app shares."""
 
-    async def aclose(self) -> None:
-        await self._http.aclose()
-
-    async def version(self) -> str | None:
-        data = await self._request("GET", "/api/version", timeout=HEALTH_TIMEOUT)
-        return data.get("version") if isinstance(data, dict) else None
+    def __init__(self, http: httpx.AsyncClient, base_url: str, *, name: str | None = None) -> None:
+        self._http = http
+        self.base_url = base_url.rstrip("/")
+        self.name = name or redact_url(base_url)
 
     async def running(self) -> list[dict[str, Any]]:
         data = await self._request("GET", "/api/ps")
@@ -84,7 +76,7 @@ class OllamaClient:
     async def open_pull(self, model: str) -> httpx.Response:
         """Start a pull and return the open NDJSON response; the caller must close it."""
         request = self._http.build_request(
-            "POST", "/api/pull", json={"model": model, "stream": True}, timeout=STREAM_TIMEOUT
+            "POST", self._url("/api/pull"), json={"model": model, "stream": True}, timeout=STREAM_TIMEOUT
         )
         try:
             response = await self._http.send(request, stream=True)
@@ -98,6 +90,9 @@ class OllamaClient:
             raise OllamaError(response.status_code, error_message(response))
         return response
 
+    def _url(self, path: str) -> str:
+        return f"{self.base_url}{path}"
+
     async def _request(
         self,
         method: str,
@@ -107,7 +102,7 @@ class OllamaClient:
         timeout: httpx.Timeout = DEFAULT_TIMEOUT,
     ) -> Any:
         try:
-            response = await self._http.request(method, path, json=json, timeout=timeout)
+            response = await self._http.request(method, self._url(path), json=json, timeout=timeout)
         except httpx.TransportError as exc:
             raise self._unavailable(exc) from exc
         if response.is_error:
@@ -117,13 +112,13 @@ class OllamaClient:
         try:
             return response.json()
         except ValueError as exc:
-            raise OllamaError(502, "Ollama sent a response that is not JSON") from exc
+            raise OllamaError(502, f"Ollama on {self.name} sent a response that is not JSON") from exc
 
     def _unavailable(self, exc: httpx.TransportError) -> OllamaUnavailable:
         if isinstance(exc, httpx.TimeoutException) and not isinstance(exc, httpx.ConnectTimeout):
-            return OllamaUnavailable(f"Ollama at {self.display_url} did not answer in time", timed_out=True)
-        reason = str(exc) or type(exc).__name__
-        return OllamaUnavailable(f"Cannot reach Ollama at {self.display_url} ({reason})")
+            return OllamaUnavailable(f"Ollama on {self.name} did not answer in time.", timed_out=True)
+        failure = describe_transport_error(exc, self.base_url, DEFAULT_TIMEOUT.connect)
+        return OllamaUnavailable(f"Cannot reach {self.name}: {failure.error}")
 
 
 def _models(data: Any) -> list[dict[str, Any]]:

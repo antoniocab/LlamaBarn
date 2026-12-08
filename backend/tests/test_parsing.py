@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from app.config import Settings, redact_url
+from app.config import DEFAULT_DATA_DIR, Settings
 from app.ollama_client import parse_parameter_value, parse_parameters, parse_time
 
 
@@ -52,46 +52,41 @@ def test_ollama_timestamps(raw: Any, expected: datetime | None) -> None:
     assert parse_time(raw) == expected
 
 
-@pytest.mark.parametrize(
-    ("raw", "expected"),
-    [
-        ("http://localhost:11434/", "http://localhost:11434"),
-        ("192.168.1.50:11434", "http://192.168.1.50:11434"),
-        ("  https://ollama.example.lan  ", "https://ollama.example.lan"),
-        ("http://[::1]:11434", "http://[::1]:11434"),
-    ],
-)
-def test_ollama_url_is_normalized(raw: str, expected: str) -> None:
-    assert Settings(ollama_url=raw).ollama_url == expected
-
-
-@pytest.mark.parametrize("raw", ["", "   ", "ftp://ollama:21", "http://", "http://ollama:port"])
-def test_invalid_ollama_url_is_refused(raw: str) -> None:
-    with pytest.raises(ValueError):
-        Settings(ollama_url=raw)
-
-
-def test_credentials_are_redacted() -> None:
-    assert redact_url("http://user:pw@ollama.lan:11434/base") == "http://ollama.lan:11434/base"
-    assert redact_url("http://user:pw@[::1]:11434") == "http://[::1]:11434"
-    assert redact_url("http://ollama.lan:11434") == "http://ollama.lan:11434"
-
-
-def test_settings_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OLLAMA_URL", "ollama:11434")
+def test_settings_from_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> None:
+    monkeypatch.setenv("OLLAMA_URL", " ollama:11434 ")
+    monkeypatch.setenv("CHAT_URL", "http://chat.lan:3000/?models={model}")
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("PORT", "9000")
 
     settings = Settings.from_env()
 
-    assert settings.ollama_url == "http://ollama:11434"
+    # OLLAMA_URL is only a seed: the connection store checks and normalizes it.
+    assert settings.ollama_url == "ollama:11434"
+    assert settings.chat_url == "http://chat.lan:3000/?models={model}"
+    assert settings.data_dir == tmp_path
+    assert settings.connections_file == tmp_path / "connections.json"
     assert settings.port == 9000
 
 
 def test_settings_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("OLLAMA_URL", raising=False)
-    monkeypatch.delenv("PORT", raising=False)
+    for name in ("OLLAMA_URL", "CHAT_URL", "DATA_DIR", "PORT"):
+        monkeypatch.delenv(name, raising=False)
 
     settings = Settings.from_env()
 
-    assert settings.ollama_url == "http://host.docker.internal:11434"
+    assert settings.ollama_url is None
+    assert settings.chat_url is None
+    assert settings.data_dir == DEFAULT_DATA_DIR
     assert settings.port == 11450
+
+
+def test_blank_variables_count_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OLLAMA_URL", "  ")
+    monkeypatch.setenv("CHAT_URL", "")
+    monkeypatch.setenv("DATA_DIR", "")
+
+    settings = Settings.from_env()
+
+    assert settings.ollama_url is None
+    assert settings.chat_url is None
+    assert settings.data_dir == DEFAULT_DATA_DIR

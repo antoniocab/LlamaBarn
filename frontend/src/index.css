@@ -347,6 +347,85 @@
   }
 }
 
+/*
+ * Popovers: until the polyfill (loaded only where the Popover API is missing)
+ * takes over, keep them hidden. It marks open ones with a .:popover-open class.
+ */
+@supports not selector(:popover-open) {
+  [popover]:not(.\:popover-open) {
+    display: none;
+  }
+}
+
+/*
+ * The server menu: an auto popover (Esc and a click outside close it) under
+ * its button. Browsers without anchor positioning put it under the header,
+ * lined up with the page content.
+ */
+.node-trigger {
+  anchor-name: --node-switcher;
+}
+
+.node-panel {
+  inline-size: min(27rem, calc(100vw - 2rem));
+  padding: 0;
+  border: 1px solid var(--color-rail-strong);
+  border-radius: 0.875rem;
+  background-color: var(--color-stall);
+  color: var(--color-ink);
+  box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.85);
+  overflow: hidden;
+  opacity: 0;
+  transition-property: opacity, translate, display, overlay;
+  transition-duration: 0.15s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@supports (position-area: block-end) {
+  .node-panel {
+    position-anchor: --node-switcher;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    inset: auto;
+    margin: 0.5rem 0 0;
+  }
+}
+
+@supports not (position-area: block-end) {
+  .node-panel {
+    position: fixed;
+    inset: 4.75rem auto auto max(1rem, calc((100vw - 80rem) / 2 + 1.5rem));
+    margin: 0;
+  }
+}
+
+.node-panel:is(:popover-open, .\:popover-open) {
+  opacity: 1;
+}
+
+@starting-style {
+  .node-panel:is(:popover-open, .\:popover-open) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .node-panel {
+    translate: 0 -0.25rem;
+  }
+
+  .node-panel:is(:popover-open, .\:popover-open) {
+    translate: 0 0;
+  }
+
+  @starting-style {
+    .node-panel:is(:popover-open, .\:popover-open) {
+      translate: 0 -0.25rem;
+    }
+  }
+}
+
 /* Notifications: a manual popover in the bottom right corner. */
 .toasts {
   position: fixed;
@@ -361,7 +440,7 @@
   overflow: visible;
 }
 
-.toasts:popover-open {
+.toasts:is(:popover-open, .\:popover-open) {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;

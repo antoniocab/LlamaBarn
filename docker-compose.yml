@@ -6,7 +6,19 @@ services:
     ports:
       - "11450:11450"
     environment:
-      - OLLAMA_URL=${OLLAMA_URL:-http://host.docker.internal:11434}
+      # Optional: a first server to add while ./data/connections.json has none.
+      # Leave them empty to add every server from the web UI.
+      - OLLAMA_URL=${OLLAMA_URL:-}
+      - CHAT_URL=${CHAT_URL:-}
+    volumes:
+      # The saved servers (connections.json), kept across rebuilds and upgrades.
+      - ./data:/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    # Wake-on-LAN sends a broadcast, which doesn't leave Docker's default bridge
+    # network. To wake machines, on a Linux host, uncomment the next line and
+    # remove "ports:" above: LlamaBarn then shares the host's network, listens
+    # on its port 11450, and reaches an Ollama on the same machine at
+    # http://localhost:11434.
+    # network_mode: host
     restart: unless-stopped

@@ -1,12 +1,50 @@
 // Typed client for the LlamaBarn API (backend/app/main.py). Every call goes to
-// this same origin; the backend decides which Ollama server it talks to.
+// this same origin; model calls name the saved Ollama server they are for.
 
 export interface Health {
-  connected: boolean
-  ollama_url: string
+  status: string
+  app_version: string
+  /** How many Ollama servers are saved. */
+  connections: number
+  /** Where an Ollama on the LlamaBarn machine would be, to suggest it. */
+  local_ollama_url: string
+}
+
+export interface Connection {
+  id: string
+  name: string
+  url: string
+  color: string | null
+  chat_url: string | null
+  mac_address: string | null
+  wol_broadcast: string | null
+}
+
+/** What the add and edit forms send; optional fields may be empty strings. */
+export type ConnectionInput = Omit<Connection, 'id'>
+
+export interface NodeStatus {
+  id: string
+  online: boolean
   version: string | null
   error: string | null
-  app_version: string
+  hint: string | null
+}
+
+export interface TestResult {
+  ok: boolean
+  /** The URL as LlamaBarn would save it. */
+  url: string
+  version: string | null
+  error: string | null
+  hint: string | null
+}
+
+export interface WakeResult {
+  status: string
+  mac_address: string
+  broadcast: string
+  port: number
 }
 
 export interface RunningModel {
@@ -94,11 +132,19 @@ export interface PullEvent {
 
 export class ApiError extends Error {
   readonly status: number
+  /** Messages for single form fields, when the API names them (422 and 409). */
+  readonly fields: Record<string, string>
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, fields: Record<string, string> = {}) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.fields = fields
+  }
+
+  /** The Ollama server did not answer (502) or not in time (504). */
+  get unreachable(): boolean {
+    return this.status === 502 || this.status === 504
   }
 }
 
@@ -127,9 +173,10 @@ async function send(path: string, method: string, body?: unknown, signal?: Abort
 
 async function errorFrom(response: Response): Promise<ApiError> {
   let message = `The server answered ${response.status} ${response.statusText}`.trim()
+  const fields: Record<string, string> = {}
   try {
-    const data: unknown = await response.json()
-    const detail = (data as { detail?: unknown } | null)?.detail
+    const data = (await response.json()) as { detail?: unknown; errors?: unknown } | null
+    const detail = data?.detail
     if (typeof detail === 'string') {
       message = detail
     } else if (Array.isArray(detail)) {
@@ -137,10 +184,15 @@ async function errorFrom(response: Response): Promise<ApiError> {
       const messages = detail.map((item) => (item as { msg?: unknown }).msg).filter((m) => typeof m === 'string')
       if (messages.length) message = messages.join('; ')
     }
+    if (data?.errors && typeof data.errors === 'object') {
+      for (const [field, text] of Object.entries(data.errors)) {
+        if (typeof text === 'string') fields[field] = text
+      }
+    }
   } catch {
     // Not JSON: keep the status line.
   }
-  return new ApiError(response.status, message)
+  return new ApiError(response.status, message, fields)
 }
 
 async function json<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
@@ -148,13 +200,27 @@ async function json<T>(path: string, method = 'GET', body?: unknown): Promise<T>
   return (await response.json()) as T
 }
 
+/** `/api/models?connection_id=…` */
+function on(connectionId: string, path: string): string {
+  return `${path}?connection_id=${encodeURIComponent(connectionId)}`
+}
+
+function connectionPath(id: string, rest = ''): string {
+  return `/api/connections/${encodeURIComponent(id)}${rest}`
+}
+
 /**
  * Download a model, calling `onEvent` for each progress event. Resolves when
  * Ollama reports success; rejects with ApiError on failure, or with an
  * AbortError when `signal` aborts (which also stops the download in Ollama).
  */
-async function pull(model: string, signal: AbortSignal, onEvent: (event: PullEvent) => void): Promise<void> {
-  const response = await send('/api/models/pull', 'POST', { model }, signal)
+async function pull(
+  connectionId: string,
+  model: string,
+  signal: AbortSignal,
+  onEvent: (event: PullEvent) => void,
+): Promise<void> {
+  const response = await send(on(connectionId, '/api/models/pull'), 'POST', { model }, signal)
   if (!response.body) throw new ApiError(0, 'This browser cannot read streamed responses.')
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
   let buffer = ''
@@ -188,11 +254,26 @@ async function pull(model: string, signal: AbortSignal, onEvent: (event: PullEve
 
 export const api = {
   health: () => json<Health>('/api/health'),
-  running: () => json<RunningModels>('/api/ps'),
-  unload: (model: string) => json<{ status: string }>('/api/unload', 'POST', { model }),
-  models: () => json<Models>('/api/models'),
-  show: (model: string) => json<ModelDetails>('/api/models/show', 'POST', { model }),
-  tune: (request: TuneRequest) => json<{ status: string; model: string }>('/api/models/tune', 'POST', request),
-  remove: (model: string) => json<{ status: string }>('/api/models', 'DELETE', { model }),
+
+  connections: () => json<{ connections: Connection[] }>('/api/connections'),
+  createConnection: (input: ConnectionInput) => json<Connection>('/api/connections', 'POST', input),
+  updateConnection: (id: string, input: ConnectionInput) => json<Connection>(connectionPath(id), 'PUT', input),
+  deleteConnection: (id: string) => json<{ status: string; id: string }>(connectionPath(id), 'DELETE'),
+  testConnection: (url: string) => json<TestResult>('/api/connections/test', 'POST', { url }),
+  statuses: () => json<{ statuses: NodeStatus[] }>('/api/connections/status'),
+  status: (id: string) => json<NodeStatus>(connectionPath(id, '/status')),
+  // An empty JSON body: the API refuses anything a plain web form could send.
+  wake: (id: string) => json<WakeResult>(connectionPath(id, '/wake'), 'POST', {}),
+
+  running: (connectionId: string) => json<RunningModels>(on(connectionId, '/api/ps')),
+  unload: (connectionId: string, model: string) =>
+    json<{ status: string }>(on(connectionId, '/api/unload'), 'POST', { model }),
+  models: (connectionId: string) => json<Models>(on(connectionId, '/api/models')),
+  show: (connectionId: string, model: string) =>
+    json<ModelDetails>(on(connectionId, '/api/models/show'), 'POST', { model }),
+  tune: (connectionId: string, request: TuneRequest) =>
+    json<{ status: string; model: string }>(on(connectionId, '/api/models/tune'), 'POST', request),
+  remove: (connectionId: string, model: string) =>
+    json<{ status: string }>(on(connectionId, '/api/models'), 'DELETE', { model }),
   pull,
 }

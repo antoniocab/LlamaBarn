@@ -1,17 +1,29 @@
 import { useEffect, useId, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
-import { api, type LocalModel, type ModelDetails, type ParameterValue, type TuneParameters } from '../lib/api'
+import {
+  api,
+  type Connection,
+  type LocalModel,
+  type ModelDetails,
+  type ParameterValue,
+  type TuneParameters,
+} from '../lib/api'
 import { formatContext, formatNumber, MODEL_NAME, sameModel, suggestVariantName } from '../lib/format'
 import {
+  CONTEXT_HELP,
   CONTEXT_STEPS,
+  GPU_HELP,
   matchesPreset,
   PRESETS,
   SLIDERS,
+  SYSTEM_HELP,
+  type ParamHelp,
   type ParamKey,
   type ParamValues,
   type SliderSpec,
 } from '../lib/presets'
 import { AlertIcon, ChevronIcon, CloseIcon, ResetIcon } from './icons'
 import { Modal } from './Modal'
+import { ColorDot } from './NodeIdentity'
 import { NumberField } from './NumberField'
 import { buttonClass, errorMessage, inputClass } from './ui'
 
@@ -24,6 +36,8 @@ export interface TunerTarget {
 }
 
 interface ModelTunerDrawerProps {
+  /** The server the model is on. */
+  connection: Connection
   target: TunerTarget | null
   open: boolean
   /** Installed models, to warn before replacing one. */
@@ -32,13 +46,14 @@ interface ModelTunerDrawerProps {
   onSaved: (name: string) => void
 }
 
-export function ModelTunerDrawer({ target, open, existing, onClose, onSaved }: ModelTunerDrawerProps) {
+export function ModelTunerDrawer({ connection, target, open, existing, onClose, onSaved }: ModelTunerDrawerProps) {
   const titleId = useId()
   return (
     <Modal open={open} onClose={onClose} labelledBy={titleId} className="drawer">
       {target && (
         <TunerPanel
           key={target.session}
+          connection={connection}
           model={target.model}
           titleId={titleId}
           existing={existing}
@@ -58,6 +73,7 @@ function readNumber(value: ParameterValue | ParameterValue[] | undefined): numbe
 type Origin = 'default' | 'model' | 'changed'
 
 interface TunerPanelProps {
+  connection: Connection
   model: LocalModel
   titleId: string
   existing: LocalModel[]
@@ -65,7 +81,7 @@ interface TunerPanelProps {
   onSaved: (name: string) => void
 }
 
-function TunerPanel({ model, titleId, existing, onClose, onSaved }: TunerPanelProps) {
+function TunerPanel({ connection, model, titleId, existing, onClose, onSaved }: TunerPanelProps) {
   const [details, setDetails] = useState<ModelDetails | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [attempt, setAttempt] = useState(0)
@@ -81,7 +97,7 @@ function TunerPanel({ model, titleId, existing, onClose, onSaved }: TunerPanelPr
 
   useEffect(() => {
     let current = true
-    api.show(model.name).then(
+    api.show(connection.id, model.name).then(
       (data) => {
         if (!current) return
         const set: ParamValues = {}
@@ -101,7 +117,7 @@ function TunerPanel({ model, titleId, existing, onClose, onSaved }: TunerPanelPr
     return () => {
       current = false
     }
-  }, [model.name, attempt])
+  }, [connection.id, model.name, attempt])
 
   const origin = (key: ParamKey): Origin =>
     values[key] !== original[key] ? 'changed' : original[key] === undefined ? 'default' : 'model'
@@ -132,7 +148,12 @@ function TunerPanel({ model, titleId, existing, onClose, onSaved }: TunerPanelPr
     setSaving(true)
     setSaveError(null)
     try {
-      await api.tune({ model: model.name, name: trimmed, parameters, ...(system.trim() ? { system } : {}) })
+      await api.tune(connection.id, {
+        model: model.name,
+        name: trimmed,
+        parameters,
+        ...(system.trim() ? { system } : {}),
+      })
       onSaved(trimmed)
     } catch (error) {
       setSaveError(errorMessage(error))
@@ -144,10 +165,16 @@ function TunerPanel({ model, titleId, existing, onClose, onSaved }: TunerPanelPr
   return (
     <>
       <header className="flex items-start gap-3 border-b border-rail px-5 py-4">
-        <h1 id={titleId} className="min-w-0 flex-1">
-          <span className="block text-sm font-medium text-hay">Configure</span>
-          <span className="mt-0.5 block font-mono text-base text-ink [overflow-wrap:anywhere]">{model.name}</span>
-        </h1>
+        <div className="min-w-0 flex-1">
+          <h1 id={titleId}>
+            <span className="block text-sm font-medium text-hay">Configure</span>
+            <span className="mt-0.5 block font-mono text-base text-ink [overflow-wrap:anywhere]">{model.name}</span>
+          </h1>
+          <p className="mt-1.5 flex items-center gap-1.5 text-xs text-hay">
+            on <ColorDot color={connection.color} size={8} />
+            <span className="text-ink">{connection.name}</span>
+          </p>
+        </div>
         <button type="button" className={`${buttonClass.icon} -mr-1.5`} onClick={onClose} aria-label="Close" data-autofocus>
           <CloseIcon />
         </button>
@@ -249,7 +276,7 @@ function TunerPanel({ model, titleId, existing, onClose, onSaved }: TunerPanelPr
                 className={`${inputClass} mt-3 w-full resize-y font-mono text-[0.8125rem] leading-relaxed`}
               />
               <p id={`${formId}-system`} className="mt-1.5 text-xs text-hay">
-                Leaving it empty keeps the model’s own system prompt.
+                {SYSTEM_HELP.text}
               </p>
             </details>
 
@@ -443,16 +470,14 @@ function ContextField({ value, origin, allowEmpty, maxContext, onChange, onReset
         />
         <span className="text-xs text-hay">tokens</span>
       </div>
-      <p id={hintId} className="mt-1.5 text-xs text-hay">
-        {tooLong ? (
-          <span className="text-[#ffb07a]">
+      <Help id={hintId} help={CONTEXT_HELP} className="mt-1.5">
+        {tooLong && (
+          <Caution>
             Longer than the {formatContext(maxContext)} tokens this model was trained on; answers usually get worse past
             that point.
-          </span>
-        ) : (
-          'A longer context remembers more of the conversation and uses more memory.'
+          </Caution>
         )}
-      </p>
+      </Help>
     </div>
   )
 }
@@ -505,9 +530,7 @@ function SliderField({ spec, value, origin, allowEmpty, onChange, onReset }: Sli
         style={{ '--fill': `${fill}%` } as CSSProperties}
         onChange={(event) => onChange(Math.round(Number(event.target.value) * 1000) / 1000)}
       />
-      <p id={hintId} className="text-xs text-hay">
-        {spec.hint}
-      </p>
+      <Help id={hintId} help={spec.help} />
     </div>
   )
 }
@@ -542,9 +565,37 @@ function GpuField({ value, origin, onChange, onReset }: GpuFieldProps) {
           className="ml-auto w-28 text-right"
         />
       </div>
-      <p id={hintId} className="mt-1.5 text-xs text-hay">
-        How many layers to put on the GPU. Empty lets Ollama decide; 0 keeps the model on the CPU.
-      </p>
+      <Help id={hintId} help={GPU_HELP} className="mt-1.5" />
     </div>
+  )
+}
+
+/** A setting's help: what it does and typical values, then what it costs in VRAM. */
+function Help({
+  id,
+  help,
+  className = '',
+  children,
+}: {
+  id: string
+  help: ParamHelp
+  className?: string
+  children?: ReactNode
+}) {
+  return (
+    <div id={id} className={`space-y-1.5 text-xs ${className}`}>
+      <p className="text-hay">{help.text}</p>
+      {help.vram && <Caution>{help.vram}</Caution>}
+      {children}
+    </div>
+  )
+}
+
+function Caution({ children }: { children: ReactNode }) {
+  return (
+    <p className="flex gap-1.5 text-[#ffb07a]">
+      <AlertIcon size={13} className="mt-px shrink-0" />
+      <span>{children}</span>
+    </p>
   )
 }

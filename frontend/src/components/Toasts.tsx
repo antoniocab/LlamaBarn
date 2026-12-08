@@ -1,20 +1,42 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertIcon, CheckIcon, CloseIcon } from './icons'
+import { AlertIcon, CheckIcon, CloseIcon, ExternalIcon } from './icons'
 
 type Tone = 'success' | 'error'
-type Notify = (tone: Tone, message: string) => void
+/** A link that goes with a notification, opened in a new tab. */
+export interface ToastLink {
+  label: string
+  href: string
+  /** Its accessible name, when the label alone is not enough. */
+  description?: string
+}
+type Notify = (tone: Tone, message: string, link?: ToastLink | null) => void
 
 interface Toast {
   id: number
   tone: Tone
   message: string
+  link: ToastLink | null
 }
 
 const ToastContext = createContext<Notify>(() => {})
 
 export const useToast = () => useContext(ToastContext)
 
+/**
+ * Notifications never take focus. The popover polyfill (browsers from before
+ * the Popover API) moves it into a popover as it opens, like an early draft of
+ * the spec did: put it back.
+ */
+function keepFocus(previous: Element | null): void {
+  const now = document.activeElement
+  if (now === previous) return
+  if (previous instanceof HTMLElement && previous !== document.body) previous.focus({ preventScroll: true })
+  else if (now instanceof HTMLElement) now.blur()
+}
+
 const AUTO_DISMISS_MS = 6000
+/** Leave time to reach the link. */
+const AUTO_DISMISS_WITH_LINK_MS = 12_000
 let nextId = 0
 
 /**
@@ -29,8 +51,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const dismiss = useCallback((id: number) => setToasts((all) => all.filter((toast) => toast.id !== id)), [])
 
-  const notify = useCallback<Notify>((tone, message) => {
-    setToasts((all) => [...all.slice(-3), { id: ++nextId, tone, message }])
+  const notify = useCallback<Notify>((tone, message, link = null) => {
+    setToasts((all) => [...all.slice(-3), { id: ++nextId, tone, message, link }])
     const doc = document as Document & { ariaNotify?: (message: string) => void }
     if (typeof doc.ariaNotify === 'function') doc.ariaNotify(message)
     else if (live.current) live.current.textContent = message
@@ -40,8 +62,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     const element = region.current
     if (!element || typeof element.showPopover !== 'function') return
     const shown = element.matches(':popover-open')
-    if (toasts.length > 0 && !shown) element.showPopover()
-    else if (toasts.length === 0 && shown) element.hidePopover()
+    if (toasts.length > 0 && !shown) {
+      const focused = document.activeElement
+      element.showPopover()
+      keepFocus(focused)
+    } else if (toasts.length === 0 && shown) {
+      element.hidePopover()
+    }
   }, [toasts.length])
 
   return (
@@ -62,7 +89,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
 
   useEffect(() => {
     if (toast.tone === 'error' || paused) return
-    const timer = window.setTimeout(() => onDismiss(toast.id), AUTO_DISMISS_MS)
+    const timer = window.setTimeout(() => onDismiss(toast.id), toast.link ? AUTO_DISMISS_WITH_LINK_MS : AUTO_DISMISS_MS)
     return () => window.clearTimeout(timer)
   }, [toast, paused, onDismiss])
 
@@ -70,7 +97,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
     // Keep keyboard users in the stack: move to the next notification, if any.
     const item = button.closest('[data-toast]')
     const next = item?.nextElementSibling ?? item?.previousElementSibling
-    next?.querySelector<HTMLButtonElement>('button')?.focus()
+    next?.querySelector<HTMLButtonElement>('button[aria-label="Dismiss notification"]')?.focus()
     onDismiss(toast.id)
   }
 
@@ -89,7 +116,21 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
       }}
     >
       <Icon className={`mt-0.5 shrink-0 ${toast.tone === 'error' ? 'text-alarm' : 'text-sprout'}`} />
-      <p className="min-w-0 flex-1 [overflow-wrap:anywhere] text-ink">{toast.message}</p>
+      <div className="min-w-0 flex-1">
+        <p className="[overflow-wrap:anywhere] text-ink">{toast.message}</p>
+        {toast.link && (
+          <a
+            href={toast.link.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={toast.link.description}
+            className="mt-1.5 inline-flex items-center gap-1.5 text-sm font-medium text-ember underline-offset-4 hover:underline"
+          >
+            {toast.link.label}
+            <ExternalIcon size={14} />
+          </a>
+        )}
+      </div>
       <button
         type="button"
         className="grid size-7 shrink-0 place-items-center rounded-md text-hay hover:bg-rail hover:text-ink"

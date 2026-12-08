@@ -7,6 +7,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from .connections import Connection
 from .ollama_client import parse_parameters, parse_time
 
 # Model names never contain whitespace; Ollama validates the rest.
@@ -42,11 +43,58 @@ class StatusResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
-    connected: bool
-    ollama_url: str
+    status: str = Field(description="Always `ok`: LlamaBarn is up. No Ollama server is contacted")
+    app_version: str
+    connections: int = Field(description="How many Ollama servers are saved")
+    local_ollama_url: str = Field(description="Where an Ollama on the same machine usually is")
+
+
+class ConnectionsResponse(BaseModel):
+    connections: list[Connection]
+
+
+class NodeStatus(BaseModel):
+    id: str
+    online: bool
+    version: str | None = None
+    error: str | None = Field(default=None, description="Why the server does not answer")
+    hint: str | None = Field(default=None, description="What to check, when LlamaBarn has an idea")
+
+
+class StatusesResponse(BaseModel):
+    statuses: list[NodeStatus]
+
+
+class TestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(max_length=4096)
+
+
+class TestResponse(BaseModel):
+    ok: bool
+    url: str = Field(description="The URL as LlamaBarn would save it")
     version: str | None = None
     error: str | None = None
-    app_version: str
+    hint: str | None = None
+
+
+class WakeRequest(BaseModel):
+    """Empty. Requiring a JSON body keeps other sites from sending the request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class WakeResponse(BaseModel):
+    status: str
+    mac_address: str
+    broadcast: str
+    port: int
+
+
+class DeletedResponse(BaseModel):
+    status: str
+    id: str
 
 
 class RunningModel(BaseModel):

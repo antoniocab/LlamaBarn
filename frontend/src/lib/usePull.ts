@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, isAbort } from './api'
+import { api, isAbort, type Connection } from './api'
+
+/** The server a download goes to. It stays the same if another server is chosen meanwhile. */
+export type PullTarget = Pick<Connection, 'id' | 'name' | 'color'>
 
 export type PullState =
   | { phase: 'idle' }
   | {
       phase: 'running'
       model: string
+      connection: PullTarget
       /** Ollama's own status line: "pulling manifest", "pulling 6a0746a1ec1a", ... */
       status: string
       completed: number
@@ -13,13 +17,13 @@ export type PullState =
       /** Bytes per second over the last few seconds; null until measurable. */
       rate: number | null
     }
-  | { phase: 'success'; model: string }
-  | { phase: 'error'; model: string; message: string }
-  | { phase: 'cancelled'; model: string }
+  | { phase: 'success'; model: string; connection: PullTarget }
+  | { phase: 'error'; model: string; connection: PullTarget; message: string }
+  | { phase: 'cancelled'; model: string; connection: PullTarget }
 
 interface PullCallbacks {
-  onSuccess: (model: string) => void
-  onError: (model: string, message: string) => void
+  onSuccess: (model: string, connection: PullTarget) => void
+  onError: (model: string, message: string, connection: PullTarget) => void
 }
 
 const RATE_WINDOW_MS = 3000
@@ -34,7 +38,8 @@ export function usePull(callbacks: PullCallbacks) {
     latest.current = callbacks
   })
 
-  const start = useCallback(async (model: string) => {
+  const start = useCallback(async (target: PullTarget, model: string) => {
+    const connection: PullTarget = { id: target.id, name: target.name, color: target.color }
     controller.current?.abort()
     const abort = new AbortController()
     controller.current = abort
@@ -44,10 +49,10 @@ export function usePull(callbacks: PullCallbacks) {
     let status = 'pulling manifest'
     let renderedStatus = ''
     let renderedAt = 0
-    setState({ phase: 'running', model, status, completed: 0, total: 0, rate: null })
+    setState({ phase: 'running', model, connection, status, completed: 0, total: 0, rate: null })
 
     try {
-      await api.pull(model, abort.signal, (event) => {
+      await api.pull(connection.id, model, abort.signal, (event) => {
         if (event.status) status = event.status
         if (event.digest && event.total) {
           layers.set(event.digest, { total: event.total, completed: event.completed ?? 0 })
@@ -70,17 +75,17 @@ export function usePull(callbacks: PullCallbacks) {
         if (status === renderedStatus && now - renderedAt < RENDER_EVERY_MS) return
         renderedStatus = status
         renderedAt = now
-        setState({ phase: 'running', model, status, completed, total, rate })
+        setState({ phase: 'running', model, connection, status, completed, total, rate })
       })
-      setState({ phase: 'success', model })
-      latest.current.onSuccess(model)
+      setState({ phase: 'success', model, connection })
+      latest.current.onSuccess(model, connection)
     } catch (error) {
       if (isAbort(error)) {
-        setState({ phase: 'cancelled', model })
+        setState({ phase: 'cancelled', model, connection })
       } else {
         const message = error instanceof Error ? error.message : String(error)
-        setState({ phase: 'error', model, message })
-        latest.current.onError(model, message)
+        setState({ phase: 'error', model, connection, message })
+        latest.current.onError(model, message, connection)
       }
     } finally {
       if (controller.current === abort) controller.current = null

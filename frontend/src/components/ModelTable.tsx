@@ -1,7 +1,8 @@
 import { useId, useMemo, useState } from 'react'
 import type { LocalModel } from '../lib/api'
+import { chatLink } from '../lib/connections'
 import { formatAge, formatBytes, formatDate, sameModel } from '../lib/format'
-import { ArrowDownIcon, DownloadIcon, FadersIcon, SearchIcon, TrashIcon } from './icons'
+import { ArrowDownIcon, DownloadIcon, ExternalIcon, FadersIcon, SearchIcon, TrashIcon } from './icons'
 import { buttonClass, inputClass } from './ui'
 
 type SortKey = 'name' | 'params' | 'size' | 'modified'
@@ -38,6 +39,10 @@ interface ModelTableProps {
   loaded: ReadonlySet<string>
   /** A model to draw attention to, such as one just saved or pulled. */
   highlight: string | null
+  /** The server's chat app, with {model} where the model name goes. */
+  chatUrl: string | null
+  /** False until the server answers: nothing can be pulled to it before. */
+  canPull: boolean
   onConfigure: (model: LocalModel) => void
   onDelete: (model: LocalModel) => void
   onPull: () => void
@@ -50,6 +55,8 @@ export function ModelTable({
   error,
   loaded,
   highlight,
+  chatUrl,
+  canPull,
   onConfigure,
   onDelete,
   onPull,
@@ -131,7 +138,7 @@ export function ModelTable({
               className={`${inputClass} w-full py-1.5 pl-9`}
             />
           </div>
-          <button type="button" className={buttonClass.primary} onClick={onPull}>
+          <button type="button" className={buttonClass.primary} onClick={onPull} disabled={!canPull}>
             <DownloadIcon />
             Pull model
           </button>
@@ -200,6 +207,7 @@ export function ModelTable({
                       model={model}
                       inMemory={loaded.has(model.name)}
                       highlighted={highlight !== null && sameModel(model.name, highlight)}
+                      chat={chatLink(chatUrl, model.name)}
                       onConfigure={onConfigure}
                       onDelete={onDelete}
                     />
@@ -227,11 +235,13 @@ interface ModelRowProps {
   model: LocalModel
   inMemory: boolean
   highlighted: boolean
+  /** Link to chat with this model, when the server has a chat app. */
+  chat: string | null
   onConfigure: (model: LocalModel) => void
   onDelete: (model: LocalModel) => void
 }
 
-function ModelRow({ model, inMemory, highlighted, onConfigure, onDelete }: ModelRowProps) {
+function ModelRow({ model, inMemory, highlighted, chat, onConfigure, onDelete }: ModelRowProps) {
   return (
     <tr className={`border-t border-rail align-middle first:border-t-0 hover:bg-stall-raised/60 ${highlighted ? 'row-new' : ''}`}>
       <th scope="row" className="px-3 py-2.5 text-left font-normal">
@@ -248,7 +258,7 @@ function ModelRow({ model, inMemory, highlighted, onConfigure, onDelete }: Model
           </span>
         )}
       </th>
-      <td className="px-3 py-2.5 text-hay">{model.family ?? '—'}</td>
+      <td className="px-3 py-2.5 whitespace-nowrap text-hay">{model.family ?? '—'}</td>
       <td className="px-3 py-2.5 font-mono text-[0.8125rem] text-ink">{model.parameter_size ?? '—'}</td>
       <td className="px-3 py-2.5">
         {model.quantization_level ? (
@@ -269,6 +279,18 @@ function ModelRow({ model, inMemory, highlighted, onConfigure, onDelete }: Model
       </td>
       <td className="px-2 py-1.5">
         <div className="flex justify-end gap-0.5">
+          {chat && (
+            <a
+              href={chat}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonClass.quiet}
+              aria-label={`Open in Chat: ${model.name} (new tab)`}
+            >
+              <ExternalIcon />
+              <span className="hidden xl:inline">Open in Chat</span>
+            </a>
+          )}
           <button
             type="button"
             className={buttonClass.quiet}

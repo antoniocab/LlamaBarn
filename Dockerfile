@@ -14,8 +14,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    OLLAMA_URL=http://host.docker.internal:11434 \
-    PORT=11450
+    PORT=11450 \
+    DATA_DIR=/data
 
 WORKDIR /app/backend
 COPY backend/requirements.txt ./
@@ -24,8 +24,13 @@ COPY backend/app ./app
 # config.py looks for the UI in ../frontend/dist, relative to the backend.
 COPY --from=ui /app/frontend/dist /app/frontend/dist
 
-RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin llamabarn
-USER llamabarn
+# The saved servers live in /data (mount it to keep them). The app starts as
+# root only to hand a freshly created /data mount to this user, then drops to it
+# before serving anything (app/runtime.py).
+RUN groupadd --system --gid 10001 llamabarn \
+    && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin llamabarn \
+    && mkdir /data \
+    && chown llamabarn:llamabarn /data
 
 EXPOSE 11450
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

@@ -49,61 +49,32 @@ def tag(name: str, modified_at: str, size: int, **details: Any) -> dict[str, Any
     }
 
 
-# --- /api/health -----------------------------------------------------------
+# --- /api/health and the API reference -------------------------------------
 
 
-def test_health_when_connected(client: TestClient, ollama: respx.MockRouter) -> None:
-    ollama.get("/api/version").respond(json={"version": "0.40.19"})
+def test_health_reports_the_app_without_calling_ollama(client: TestClient, ollama: respx.MockRouter) -> None:
+    version = ollama.get("/api/version")
 
     response = client.get("/api/health")
 
     assert response.status_code == 200
     assert response.json() == {
-        "connected": True,
-        "ollama_url": "http://ollama.test:11434",
-        "version": "0.40.19",
-        "error": None,
+        "status": "ok",
         "app_version": __version__,
+        "connections": 1,
+        "local_ollama_url": "http://localhost:11434",
     }
+    assert not version.called
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [httpx.ConnectError("Connection refused"), httpx.ConnectTimeout("no route"), httpx.ReadTimeout("slow")],
-)
-def test_health_never_fails_when_ollama_is_down(
-    client: TestClient, ollama: respx.MockRouter, failure: Exception
-) -> None:
-    ollama.get("/api/version").mock(side_effect=failure)
+def test_api_reference_ends_with_a_way_back_to_the_dashboard(client: TestClient) -> None:
+    page = client.get("/api/docs")
 
-    response = client.get("/api/health")
-
-    assert response.status_code == 200
-    body = response.json()
-    assert body["connected"] is False
-    assert body["version"] is None
-    assert "http://ollama.test:11434" in body["error"]
-
-
-def test_health_treats_an_ollama_error_as_disconnected(client: TestClient, ollama: respx.MockRouter) -> None:
-    ollama.get("/api/version").respond(500, text="internal error")
-
-    body = client.get("/api/health").json()
-
-    assert body["connected"] is False
-    assert body["error"] == "internal error"
-
-
-def test_health_hides_credentials_from_ollama_url(make_client: Any, ollama: respx.MockRouter) -> None:
-    route = ollama.get("/api/version").respond(json={"version": "0.40.19"})
-    client = make_client(ollama_url="http://admin:s3cret@ollama.test:11434")
-
-    body = client.get("/api/health").json()
-
-    assert body["connected"] is True
-    assert body["ollama_url"] == "http://ollama.test:11434"
-    assert "s3cret" not in json.dumps(body)
-    assert route.calls.last.request.headers["authorization"].startswith("Basic ")
+    assert page.status_code == 200
+    assert page.headers["content-type"].startswith("text/html")
+    assert '<a href="/">' in page.text
+    assert page.text.index("Back to LlamaBarn") > page.text.index('id="swagger-ui"')
+    assert page.text.rstrip().endswith("</html>")
 
 
 # --- errors ----------------------------------------------------------------
@@ -115,7 +86,7 @@ def test_unreachable_ollama_is_a_502(client: TestClient, ollama: respx.MockRoute
     response = client.get("/api/ps")
 
     assert response.status_code == 502
-    assert response.json()["detail"].startswith("Cannot reach Ollama at http://ollama.test:11434")
+    assert response.json()["detail"] == "Cannot reach ollama.test: Connection refused by ollama.test:11434."
 
 
 def test_slow_ollama_is_a_504(client: TestClient, ollama: respx.MockRouter) -> None:
@@ -124,7 +95,7 @@ def test_slow_ollama_is_a_504(client: TestClient, ollama: respx.MockRouter) -> N
     response = client.get("/api/models")
 
     assert response.status_code == 504
-    assert "did not answer in time" in response.json()["detail"]
+    assert response.json()["detail"] == "Ollama on ollama.test did not answer in time."
 
 
 def test_ollama_server_errors_are_a_502(client: TestClient, ollama: respx.MockRouter) -> None:
@@ -134,6 +105,21 @@ def test_ollama_server_errors_are_a_502(client: TestClient, ollama: respx.MockRo
 
     assert response.status_code == 502
     assert response.json() == {"detail": "disk is full"}
+
+
+def test_credentials_in_the_url_are_sent_but_never_shown(make_client: Any, ollama: respx.MockRouter) -> None:
+    route = ollama.get("/api/tags").respond(json={"models": []})
+    ollama.get("/api/ps").mock(side_effect=httpx.ConnectError("Connection refused"))
+    client = make_client(ollama_url="http://admin:s3cret@ollama.test:11434")
+    connection_id = client.get("/api/connections").json()["connections"][0]["id"]
+
+    listed = client.get("/api/models", params={"connection_id": connection_id})
+    failed = client.get("/api/ps", params={"connection_id": connection_id})
+
+    assert listed.status_code == 200
+    assert route.calls.last.request.headers["authorization"].startswith("Basic ")
+    assert failed.status_code == 502
+    assert "s3cret" not in failed.text
 
 
 # --- /api/ps and /api/unload -----------------------------------------------
