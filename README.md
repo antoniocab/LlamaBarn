@@ -15,7 +15,7 @@
 
 ---
 
-If you already interact with your local models through coding agents, IDEs, or APIs, you don't need a massive chat suite just to bump `num_ctx` to 32K, download a GGUF from Hugging Face, or free up your VRAM. **LlamaBarn** gives you a single, fast dashboard to manage your Ollama instance without touching a `Modelfile`.
+If you already interact with your local models through coding agents, IDEs, or APIs, you don't need a massive chat suite just to bump `num_ctx` to 32K, download a GGUF from Hugging Face, or free up your VRAM. **LlamaBarn** gives you a single, fast dashboard to manage your Ollama servers without touching a `Modelfile`.
 
 <!-- TODO: Replace with a screenshot or short GIF of the dashboard once v1 is running -->
 <!-- ![LlamaBarn Dashboard](docs/screenshot.png) -->
@@ -64,6 +64,10 @@ As in v1, you can also add the first server from the environment; it is used onl
 ```bash
 OLLAMA_URL=http://192.168.1.50:11434 docker compose up -d
 ```
+
+### Upgrading from v1
+
+Run `git pull` and `docker compose up -d` as usual; the image is rebuilt. v1.1 keeps its servers in `./data`, created on the first start. The compose file no longer sets `OLLAMA_URL` by default, so that first start shows the welcome wizard, which offers v1's default, `http://host.docker.internal:11434`, in one click. If you set `OLLAMA_URL` yourself, that server is added for you instead.
 
 ### `docker-compose.yml` Reference
 
