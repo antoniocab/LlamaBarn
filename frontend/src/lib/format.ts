@@ -1,32 +1,35 @@
-// Sizes use decimal units, like the Ollama CLI.
-export function formatBytes(bytes: number): string {
-  if (bytes >= 1e12) return `${(bytes / 1e12).toFixed(2)} TB`
-  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(bytes >= 1e11 ? 0 : 1)} GB`
-  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`
-  if (bytes >= 1e3) return `${Math.round(bytes / 1e3)} kB`
-  return `${Math.max(0, Math.round(bytes))} B`
+import type { Translate } from './i18n'
+
+/** Numbers, sizes, times and dates in one language. Get it from `useI18n().format`. */
+export interface Format {
+  /** Decimal units, like the Ollama CLI: 5.2 GB. */
+  bytes: (bytes: number) => string
+  rate: (bytesPerSecond: number) => string
+  /** 45 s, 3 min, 1.5 h */
+  duration: (seconds: number) => string
+  /** 3 hours ago, yesterday… */
+  age: (iso: string | null, now?: number) => string
+  date: (iso: string | null) => string
+  /** 32768 → 32K, 1048576 → 1M */
+  context: (tokens: number) => string
+  number: (value: number) => string
+  /** 0.45 → 45% ("45 %" in Spanish) */
+  percent: (fraction: number) => string
+  /** 883249 → 883.2K, 3000000 → 3M: for counts such as downloads. */
+  compact: (value: number) => string
+  /** 42.34 → 42.3 tok/s */
+  tokensPerSecond: (value: number) => string
+  /** 850 → 850 ms, 12345 → 12.3 s, 95000 → 1.6 min */
+  milliseconds: (ms: number) => string
+  /** 5 minutes, 1 hour: for durations people choose. */
+  minutes: (count: number) => string
+  hours: (count: number) => string
+  /** a, b and c */
+  list: (items: string[]) => string
+  /** The character the language writes between whole and decimal part. */
+  decimalSeparator: string
 }
 
-export function formatRate(bytesPerSecond: number): string {
-  return `${(bytesPerSecond / 1e6).toFixed(bytesPerSecond >= 1e8 ? 0 : 1)} MB/s`
-}
-
-/** 4:05, 1:02:03 */
-export function formatClock(seconds: number): string {
-  const total = Math.max(0, Math.floor(seconds))
-  const h = Math.floor(total / 3600)
-  const m = Math.floor((total % 3600) / 60)
-  const s = String(total % 60).padStart(2, '0')
-  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
-}
-
-export function formatDuration(seconds: number): string {
-  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`
-  if (seconds < 3600) return `${Math.round(seconds / 60)} min`
-  return `${(seconds / 3600).toFixed(1)} h`
-}
-
-const relative = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
 const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['year', 365 * 24 * 3600],
   ['month', 30 * 24 * 3600],
@@ -36,35 +39,81 @@ const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['minute', 60],
 ]
 
-export function formatAge(iso: string | null, now = Date.now()): string {
-  if (!iso) return '—'
-  const time = Date.parse(iso)
-  if (Number.isNaN(time)) return '—'
-  const seconds = (time - now) / 1000
-  for (const [unit, size] of UNITS) {
-    if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit)
+export function createFormat(locale: string, t: Translate): Format {
+  const fixed = (digits: number) =>
+    new Intl.NumberFormat(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits })
+  const whole = fixed(0)
+  const oneDecimal = fixed(1)
+  const twoDecimals = fixed(2)
+  const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+  const dateTime = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
+  const decimals = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 })
+  const grouped = new Intl.NumberFormat(locale)
+  const percent = new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 })
+  const compact = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 })
+  const minutes = new Intl.NumberFormat(locale, { style: 'unit', unit: 'minute', unitDisplay: 'long' })
+  const hours = new Intl.NumberFormat(locale, { style: 'unit', unit: 'hour', unitDisplay: 'long' })
+  const list = new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' })
+  const decimalSeparator = new Intl.NumberFormat(locale).formatToParts(1.5).find((part) => part.type === 'decimal')?.value ?? '.'
+
+  return {
+    bytes: (bytes) => {
+      if (bytes >= 1e12) return `${twoDecimals.format(bytes / 1e12)} TB`
+      if (bytes >= 1e9) return `${(bytes >= 1e11 ? whole : oneDecimal).format(bytes / 1e9)} GB`
+      if (bytes >= 1e6) return `${whole.format(bytes / 1e6)} MB`
+      if (bytes >= 1e3) return `${whole.format(bytes / 1e3)} kB`
+      return `${whole.format(Math.max(0, bytes))} B`
+    },
+    rate: (bytesPerSecond) =>
+      `${(bytesPerSecond >= 1e8 ? whole : oneDecimal).format(bytesPerSecond / 1e6)} MB/s`,
+    duration: (seconds) => {
+      if (seconds < 60) return t('unit.seconds', { value: whole.format(Math.max(1, seconds)) })
+      if (seconds < 3600) return t('unit.minutes', { value: whole.format(seconds / 60) })
+      return t('unit.hours', { value: oneDecimal.format(seconds / 3600) })
+    },
+    age: (iso, now = Date.now()) => {
+      if (!iso) return '—'
+      const time = Date.parse(iso)
+      if (Number.isNaN(time)) return '—'
+      const seconds = (time - now) / 1000
+      for (const [unit, size] of UNITS) {
+        if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit)
+      }
+      return t('time.just_now')
+    },
+    date: (iso) => {
+      const time = iso ? Date.parse(iso) : Number.NaN
+      return Number.isNaN(time) ? '' : dateTime.format(time)
+    },
+    context: (tokens) => {
+      if (tokens >= 1048576 && tokens % 1048576 === 0) return `${tokens / 1048576}M`
+      if (tokens >= 1024 && tokens % 1024 === 0) return `${tokens / 1024}K`
+      return grouped.format(tokens)
+    },
+    number: (value) => decimals.format(value),
+    percent: (fraction) => percent.format(fraction),
+    compact: (value) => compact.format(value),
+    tokensPerSecond: (value) =>
+      t('unit.tokens_per_second', { value: (value >= 1000 ? whole : oneDecimal).format(value) }),
+    milliseconds: (ms) => {
+      if (ms < 1000) return t('unit.milliseconds', { value: whole.format(Math.max(0, ms)) })
+      if (ms < 60_000) return t('unit.seconds', { value: oneDecimal.format(ms / 1000) })
+      return t('unit.minutes', { value: oneDecimal.format(ms / 60_000) })
+    },
+    minutes: (count) => minutes.format(count),
+    hours: (count) => hours.format(count),
+    list: (items) => list.format(items),
+    decimalSeparator,
   }
-  return 'just now'
 }
 
-const dateTime = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeStyle: 'short' })
-
-export function formatDate(iso: string | null): string {
-  const time = iso ? Date.parse(iso) : Number.NaN
-  return Number.isNaN(time) ? '' : dateTime.format(time)
-}
-
-/** 32768 → 32K, 1048576 → 1M */
-export function formatContext(tokens: number): string {
-  if (tokens >= 1048576 && tokens % 1048576 === 0) return `${tokens / 1048576}M`
-  if (tokens >= 1024 && tokens % 1024 === 0) return `${tokens / 1024}K`
-  return tokens.toLocaleString('en')
-}
-
-const decimals = new Intl.NumberFormat('en', { maximumFractionDigits: 2 })
-
-export function formatNumber(value: number): string {
-  return decimals.format(value)
+/** 4:05, 1:02:03 */
+export function formatClock(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds))
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = String(total % 60).padStart(2, '0')
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`
 }
 
 /** Split `host/namespace/model:tag` into the part before the tag and the tag. */
@@ -88,6 +137,18 @@ export function suggestVariantName(model: string, numCtx: number | undefined): s
   const suffix = numCtx ? (numCtx % 1024 === 0 ? `${numCtx / 1024}k` : String(numCtx)) : 'tuned'
   const stem = (tag ?? 'latest').replace(/-(\d+k|\d+|tuned)$/i, '')
   return stem === 'latest' ? `${base}:${suffix}` : `${base}:${stem}-${suffix}`
+}
+
+/**
+ * A free name for a copy: qwen3:8b → qwen3:8b-copy, llama3:latest → llama3:copy,
+ * then -copy-2, -copy-3… while one is taken.
+ */
+export function suggestCopyName(model: string, taken: readonly string[]): string {
+  const { base, tag } = splitName(model)
+  const stem = !tag || tag.toLowerCase() === 'latest' ? `${base}:copy` : `${base}:${tag}-copy`
+  let candidate = stem
+  for (let n = 2; taken.some((name) => sameModel(name, candidate)); n += 1) candidate = `${stem}-${n}`
+  return candidate
 }
 
 export const MODEL_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:/-]*$/

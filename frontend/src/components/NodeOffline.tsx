@@ -1,6 +1,9 @@
 import { useEffect, useId, useState } from 'react'
 import type { Connection, NodeStatus } from '../lib/api'
 import { shortHost } from '../lib/connections'
+import { describeFailure, errorText } from '../lib/errors'
+import { useExpertMode } from '../lib/expertMode'
+import { useI18n } from '../lib/i18n'
 import { WAKE_CHECK_MS, WAKE_TIMEOUT_MS, type WakeState } from '../lib/useWake'
 import { AlertIcon, PencilIcon, PowerIcon, RefreshIcon } from './icons'
 import { ColorDot } from './NodeIdentity'
@@ -29,6 +32,8 @@ function useSecondsSince(start: number | null): number {
 
 /** In place of the models while a server doesn't answer: why, and how to bring it back. */
 export function NodeOffline({ connection, status, wake, onRetry, onWake, onStopWaking, onEdit }: NodeOfflineProps) {
+  const { t, rich } = useI18n()
+  const { expert } = useExpertMode()
   const titleId = useId()
   const [checking, setChecking] = useState(false)
   const [stillOffline, setStillOffline] = useState(false)
@@ -50,9 +55,12 @@ export function NodeOffline({ connection, status, wake, onRetry, onWake, onStopW
     }
   }
 
-  let title = `${connection.name} is offline`
-  if (wake?.phase === 'sending' || waiting) title = `Waking up ${connection.name}…`
-  else if (wake?.phase === 'timeout') title = `${connection.name} didn’t wake up`
+  const server = connection.name
+  const host = <span className="font-mono text-ink">{shortHost(connection.url)}</span>
+  let title = t('offline.title', { server })
+  if (wake?.phase === 'sending' || waiting) title = t('offline.waking_title', { server })
+  else if (wake?.phase === 'timeout') title = t('offline.timeout_title', { server })
+  const failure = describeFailure(status, t)
 
   return (
     <section aria-labelledby={titleId} className="pt-10">
@@ -66,55 +74,57 @@ export function NodeOffline({ connection, status, wake, onRetry, onWake, onStopW
         </h2>
 
         {wake?.phase === 'sending' ? (
-          <p className="mt-2 text-hay">Sending the Wake-on-LAN packet…</p>
+          <p className="mt-2 text-hay">{t('offline.sending')}</p>
         ) : waiting ? (
           <div className="mt-2">
             <p className="text-hay">
-              Sent a Wake-on-LAN packet to <span className="font-mono text-ink">{waiting.sent.mac_address}</span>.
-              Checking every {WAKE_CHECK_MS / 1000} seconds; most machines need 20 to 60 seconds to start.
+              {rich('offline.sent', {
+                mac: <span className="font-mono text-ink">{waiting.sent.mac_address}</span>,
+                seconds: WAKE_CHECK_MS / 1000,
+              })}
             </p>
-            <progress className="bar mt-4 max-w-md" max={limit} value={Math.min(seconds, limit)} aria-label="Time waited" />
+            <progress
+              className="bar mt-4 max-w-md"
+              max={limit}
+              value={Math.min(seconds, limit)}
+              aria-label={t('offline.waited')}
+            />
             <p className="mt-1.5 font-mono text-xs text-hay">
-              {Math.min(seconds, limit)} s of {limit} s
+              {t('offline.waited_value', { seconds: Math.min(seconds, limit), limit })}
             </p>
           </div>
         ) : wake?.phase === 'timeout' ? (
           <div className="mt-2 space-y-1.5 text-hay">
-            <p>
-              No answer from <span className="font-mono text-ink">{shortHost(connection.url)}</span> within {limit}{' '}
-              seconds.
-            </p>
+            <p>{rich('offline.no_answer', { where: host, seconds: limit })}</p>
             <p className="text-sm">
-              It may still be starting: check again in a moment. If it never wakes, check that Wake-on-LAN is enabled
-              in its firmware and network settings, and that LlamaBarn sends from the same network (in Docker, with{' '}
-              <span className="font-mono">network_mode: host</span>).
+              {rich('offline.no_answer_help', { mode: <span className="font-mono">network_mode: host</span> })}
             </p>
           </div>
         ) : (
           <div className="mt-2 space-y-1.5">
-            {status.error && <p className="text-ink [overflow-wrap:anywhere]">{status.error}</p>}
-            {status.hint && <p className="text-sm text-hay">{status.hint}</p>}
+            {failure.error && <p className="text-ink [overflow-wrap:anywhere]">{failure.error}</p>}
+            {failure.hint && <p className="text-sm text-hay">{failure.hint}</p>}
           </div>
         )}
 
         {wake?.phase === 'failed' && (
           <p role="alert" className="mt-4 flex gap-2 rounded-lg border border-alarm/40 bg-alarm/10 p-3 text-sm text-[#ffc2c8]">
             <AlertIcon className="mt-0.5 shrink-0" />
-            <span>Couldn’t send the Wake-on-LAN packet: {wake.message}</span>
+            <span>{t('offline.wake_failed', { error: errorText(wake.error, t) })}</span>
           </p>
         )}
 
         <div className="mt-6 flex flex-wrap items-center gap-2">
           {waiting ? (
             <button type="button" className={buttonClass.secondary} onClick={onStopWaking}>
-              Stop waiting
+              {t('offline.stop')}
             </button>
           ) : (
             <>
               {canWake && (
                 <button type="button" className={buttonClass.primary} onClick={onWake} disabled={busy}>
                   <PowerIcon />
-                  {wake?.phase === 'timeout' || wake?.phase === 'failed' ? 'Wake again' : 'Wake Server'}
+                  {wake?.phase === 'timeout' || wake?.phase === 'failed' ? t('offline.wake_again') : t('offline.wake')}
                 </button>
               )}
               <button
@@ -124,23 +134,19 @@ export function NodeOffline({ connection, status, wake, onRetry, onWake, onStopW
                 disabled={checking || busy}
               >
                 <RefreshIcon className={checking ? 'motion-safe:animate-spin' : undefined} />
-                {checking ? 'Checking…' : 'Retry'}
+                {checking ? t('offline.checking') : t('offline.retry')}
               </button>
             </>
           )}
           <button type="button" className={buttonClass.quiet} onClick={onEdit}>
             <PencilIcon />
-            Edit connection
+            {t('offline.edit')}
           </button>
         </div>
 
-        {!canWake && !busy && (
-          <p className="mt-4 text-xs text-hay">
-            Add the machine’s MAC address to this connection to switch it on from here with Wake-on-LAN.
-          </p>
-        )}
+        {!canWake && !busy && !expert && <p className="mt-4 text-xs text-hay">{t('offline.add_mac')}</p>}
         <p role="status" className="sr-only">
-          {stillOffline && !checking ? `${connection.name} is still offline.` : ''}
+          {stillOffline && !checking ? t('offline.still_offline', { server }) : ''}
         </p>
       </div>
     </section>

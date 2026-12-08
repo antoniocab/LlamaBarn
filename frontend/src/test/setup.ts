@@ -26,4 +26,5 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   localStorage.clear()
+  document.documentElement.removeAttribute('lang')
 })

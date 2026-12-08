@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { RunningModel, RunningModels } from '../lib/api'
-import { formatBytes, formatClock, formatContext } from '../lib/format'
-import { EjectIcon } from './icons'
+import { useExpertMode } from '../lib/expertMode'
+import { formatClock } from '../lib/format'
+import { useI18n } from '../lib/i18n'
+import { EjectIcon, PinIcon, SpinnerIcon } from './icons'
+import { LearnMore } from './LearnMore'
 import { buttonClass } from './ui'
 
 export interface RunningSnapshot {
@@ -14,11 +17,19 @@ interface ActiveMemoryBarProps {
   /** null until the server first answers */
   running: RunningSnapshot | null
   unloading: ReadonlySet<string>
+  /** Models being pinned from here. */
+  pinning?: ReadonlySet<string>
   onUnload: (name: string) => void
+  /** Keep a model loaded until it is unloaded (keep_alive -1). */
+  onPin?: (name: string) => void
 }
 
+const NONE: ReadonlySet<string> = new Set()
+
 /** Models loaded in memory right now, refreshed by the caller every few seconds. */
-export function ActiveMemoryBar({ running, unloading, onUnload }: ActiveMemoryBarProps) {
+export function ActiveMemoryBar({ running, unloading, pinning = NONE, onUnload, onPin }: ActiveMemoryBarProps) {
+  const { t } = useI18n()
+  const { expert } = useExpertMode()
   const models = running?.data.models ?? []
   const counting = models.some((model) => model.expires_in !== null)
   const [now, setNow] = useState(() => Date.now())
@@ -35,7 +46,7 @@ export function ActiveMemoryBar({ running, unloading, onUnload }: ActiveMemoryBa
     <section aria-labelledby="memory-title" className="pt-8">
       <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1">
         <h2 id="memory-title" tabIndex={-1} className="text-base font-semibold text-ink focus:outline-none">
-          In memory
+          {t('memory.title')}
         </h2>
         {running && models.length > 0 && <Totals data={running.data} />}
       </div>
@@ -46,8 +57,8 @@ export function ActiveMemoryBar({ running, unloading, onUnload }: ActiveMemoryBa
         </ul>
       ) : models.length === 0 ? (
         <Notice>
-          No model is loaded. Ollama loads one when an app sends it a request, and unloads it after its keep-alive
-          time.
+          {t('memory.empty')}
+          {!expert && ` ${t('memory.empty_help')}`}
         </Notice>
       ) : (
         <ul className="mt-3 grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
@@ -57,34 +68,38 @@ export function ActiveMemoryBar({ running, unloading, onUnload }: ActiveMemoryBa
               model={model}
               remaining={model.expires_in === null ? null : model.expires_in - elapsed}
               unloading={unloading.has(model.name)}
+              pinning={pinning.has(model.name)}
               onUnload={onUnload}
+              onPin={onPin}
             />
           ))}
         </ul>
       )}
+      {running && <LearnMore className="mt-3" summary={t('memory.learn')} text={t('learn.memory')} />}
     </section>
   )
 }
 
-function Notice({ children }: { children: React.ReactNode }) {
+function Notice({ children }: { children: ReactNode }) {
   return <p className="mt-3 rounded-xl border border-dashed border-rail-strong px-4 py-5 text-hay">{children}</p>
 }
 
 function Totals({ data }: { data: RunningModels }) {
+  const { t, format } = useI18n()
   const ram = data.total_size - data.total_vram
   return (
     <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
       <div className="flex gap-1.5">
-        <dt className="text-hay">GPU</dt>
-        <dd className="font-mono text-ink">{formatBytes(data.total_vram)}</dd>
+        <dt className="text-hay">{t('memory.gpu')}</dt>
+        <dd className="font-mono text-ink">{format.bytes(data.total_vram)}</dd>
       </div>
       <div className="flex gap-1.5">
-        <dt className="text-hay">RAM</dt>
-        <dd className="font-mono text-ink">{formatBytes(ram)}</dd>
+        <dt className="text-hay">{t('memory.ram')}</dt>
+        <dd className="font-mono text-ink">{format.bytes(ram)}</dd>
       </div>
       <div className="flex gap-1.5">
-        <dt className="text-hay">Total</dt>
-        <dd className="font-mono text-ink">{formatBytes(data.total_size)}</dd>
+        <dt className="text-hay">{t('memory.total')}</dt>
+        <dd className="font-mono text-ink">{format.bytes(data.total_size)}</dd>
       </div>
     </dl>
   )
@@ -94,78 +109,107 @@ interface LoadedModelProps {
   model: RunningModel
   remaining: number | null
   unloading: boolean
+  pinning: boolean
   onUnload: (name: string) => void
+  onPin?: (name: string) => void
 }
 
-function LoadedModel({ model, remaining, unloading, onUnload }: LoadedModelProps) {
+function LoadedModel({ model, remaining, unloading, pinning, onUnload, onPin }: LoadedModelProps) {
+  const { t, rich, format } = useI18n()
   const gpuShare = model.size ? (model.size_vram / model.size) * 100 : 0
   const facts = [
     model.parameter_size,
     model.quantization_level,
-    model.context_length ? `${formatContext(model.context_length)} context` : null,
+    model.context_length ? t('memory.context', { context: format.context(model.context_length) }) : null,
   ].filter((fact): fact is string => Boolean(fact))
 
   return (
     <li className="flex flex-col gap-3.5 rounded-xl border border-rail bg-stall p-4">
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <h3 className="font-mono text-[0.9375rem] leading-snug text-ink [overflow-wrap:anywhere]">{model.name}</h3>
-          {facts.length > 0 && (
-            <ul className="mt-1.5 flex flex-wrap gap-1.5">
-              {facts.map((fact) => (
-                <li key={fact} className="rounded-md bg-stall-raised px-1.5 py-0.5 font-mono text-xs text-hay">
-                  {fact}
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-        <button
-          type="button"
-          className={`${buttonClass.secondary} shrink-0 py-1.5`}
-          onClick={() => onUnload(model.name)}
-          disabled={unloading}
-          aria-label={`Unload ${model.name}`}
-        >
-          <EjectIcon size={14} />
-          {unloading ? 'Unloading…' : 'Unload'}
-        </button>
+      <div className="min-w-0">
+        <h3 className="font-mono text-[0.9375rem] leading-snug text-ink [overflow-wrap:anywhere]">{model.name}</h3>
+        {facts.length > 0 && (
+          <ul className="mt-1.5 flex flex-wrap gap-1.5">
+            {facts.map((fact) => (
+              <li key={fact} className="rounded-md bg-stall-raised px-1.5 py-0.5 font-mono text-xs text-hay">
+                {fact}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div>
         <div
           role="img"
-          aria-label={`${formatBytes(model.size_vram)} on the GPU, ${formatBytes(model.size_ram)} in system RAM`}
+          aria-label={t('memory.split', { gpu: format.bytes(model.size_vram), ram: format.bytes(model.size_ram) })}
           className="flex h-2.5 overflow-hidden rounded-[3px] bg-steel"
         >
           <div className="bg-ember" style={{ width: `${gpuShare}%` }} />
         </div>
         <div className="mt-2 flex flex-wrap justify-between gap-x-4 text-xs">
           <p>
-            <span className="text-hay">GPU </span>
-            <span className="font-mono text-ink">{formatBytes(model.size_vram)}</span>
-            <span className="font-mono text-ember"> {Math.round(gpuShare)}%</span>
+            <span className="text-hay">{t('memory.gpu')} </span>
+            <span className="font-mono text-ink">{format.bytes(model.size_vram)}</span>
+            <span className="font-mono text-ember"> {format.percent(Math.round(gpuShare) / 100)}</span>
           </p>
           <p>
-            <span className="text-hay">RAM </span>
-            <span className="font-mono text-ink">{formatBytes(model.size_ram)}</span>
+            <span className="text-hay">{t('memory.ram')} </span>
+            <span className="font-mono text-ink">{format.bytes(model.size_ram)}</span>
           </p>
         </div>
       </div>
 
-      <p className="border-t border-rail pt-3 text-xs text-hay">
-        {model.keep_alive_forever ? (
-          'Stays loaded until you unload it'
-        ) : remaining === null ? (
-          'Keep-alive not reported'
-        ) : remaining <= 0 ? (
-          'Unloading…'
-        ) : (
-          <>
-            Unloads in <span className="font-mono text-ink">{formatClock(remaining)}</span>
-          </>
-        )}
-      </p>
+      {/* How long it stays, and the two ways to change that. */}
+      <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-rail pt-3">
+        <p className="mr-auto text-xs text-hay">
+          {model.keep_alive_forever
+            ? t('memory.forever')
+            : remaining === null
+              ? t('memory.no_keep_alive')
+              : remaining <= 0
+                ? t('memory.unloading')
+                : rich('memory.unloads_in', {
+                    time: <span className="font-mono text-ink">{formatClock(remaining)}</span>,
+                  })}
+        </p>
+        <div className="flex flex-wrap gap-1.5">
+          {model.keep_alive_forever ? (
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-ember/12 px-2.5 py-1.5 text-xs font-medium text-ember">
+              <PinIcon size={13} />
+              {t('memory.pinned')}
+            </span>
+          ) : (
+            onPin && (
+              <button
+                type="button"
+                // While pinning it keeps the focus but does nothing more.
+                className={`${buttonClass.compact} aria-disabled:cursor-progress aria-disabled:opacity-70`}
+                aria-disabled={pinning || undefined}
+                disabled={unloading}
+                onClick={pinning ? undefined : () => onPin(model.name)}
+                aria-label={
+                  pinning
+                    ? t('memory.pinning_label', { model: model.name })
+                    : t('memory.pin_label', { model: model.name })
+                }
+              >
+                {pinning ? <SpinnerIcon size={13} /> : <PinIcon size={13} />}
+                {pinning ? t('memory.pinning') : t('memory.pin')}
+              </button>
+            )
+          )}
+          <button
+            type="button"
+            className={buttonClass.compact}
+            onClick={() => onUnload(model.name)}
+            disabled={unloading}
+            aria-label={t('memory.unload_label', { model: model.name })}
+          >
+            <EjectIcon size={13} />
+            {unloading ? t('memory.unloading') : t('memory.unload')}
+          </button>
+        </div>
+      </div>
     </li>
   )
 }

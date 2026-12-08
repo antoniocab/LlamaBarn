@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import json
 import os
 import re
 import socket
+import ssl
 import stat
 import time
 from collections.abc import Callable
@@ -28,6 +30,7 @@ from app.connections import (
     normalize_url,
     redact_url,
 )
+from app.probe import describe_transport_error
 
 OLLAMA_URL = "http://ollama.test:11434"  # what conftest seeds
 OTHER_URL = "http://other.test:11434"
@@ -251,7 +254,11 @@ def test_unknown_connections_are_404(empty_client: TestClient) -> None:
         empty_client.get("/api/connections/nope/status"),
     ):
         assert response.status_code == 404
-        assert response.json()["detail"] == "There is no connection with id nope."
+        assert response.json() == {
+            "detail": "There is no connection with id nope.",
+            "code": "connection_not_found",
+            "params": {"id": "nope"},
+        }
 
 
 def test_invalid_fields_are_reported_one_by_one(empty_client: TestClient, data_dir: Path) -> None:
@@ -272,7 +279,41 @@ def test_invalid_fields_are_reported_one_by_one(empty_client: TestClient, data_d
     assert body["detail"] == "Check the highlighted fields."
     assert set(body["errors"]) == {"name", "url", "color", "chat_url", "mac_address", "wol_broadcast"}
     assert body["errors"]["mac_address"].startswith("Use six pairs of hex digits")
+    # Each message also as a code, with the values it mentions, for the UI to translate.
+    assert body["code"] == "invalid_connection"
+    assert body["error_codes"] == {
+        "name": {"code": "name_required", "params": {}},
+        "url": {"code": "url_no_scheme", "params": {}},
+        "color": {"code": "color_invalid", "params": {"colors": "orange, amber, lime, teal, sky, indigo, violet, pink"}},
+        "chat_url": {"code": "chat_url_no_scheme", "params": {}},
+        "mac_address": {"code": "mac_invalid", "params": {}},
+        "wol_broadcast": {"code": "broadcast_invalid", "params": {}},
+    }
     assert not (data_dir / "connections.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("fields", "field", "code", "params"),
+    [
+        ({"name": "x" * 41}, "name", "name_too_long", {"max": 40}),
+        ({"name": "GPU\u0007"}, "name", "name_invisible", {}),
+        ({"url": ""}, "url", "url_required", {}),
+        ({"url": "http://gpu lan:11434"}, "url", "url_spaces", {}),
+        ({"url": "ftp://gpu.lan"}, "url", "url_bad_scheme", {}),
+        ({"url": "http://:11434"}, "url", "url_no_host", {}),
+        ({"url": "http://gpu.lan:99999"}, "url", "url_bad_port", {}),
+        ({"url": "http://gpu.lan:11434/?x=1"}, "url", "url_query", {}),
+        ({"url": "http://" + "a" * 2050}, "url", "url_too_long", {}),
+        ({"chat_url": "http://"}, "chat_url", "chat_url_no_host", {}),
+    ],
+)
+def test_each_problem_has_its_code(
+    empty_client: TestClient, fields: dict[str, Any], field: str, code: str, params: dict[str, Any]
+) -> None:
+    response = empty_client.post("/api/connections", json=connection(**fields))
+
+    assert response.status_code == 422
+    assert response.json()["error_codes"] == {field: {"code": code, "params": params}}
 
 
 def test_unknown_fields_are_refused(empty_client: TestClient) -> None:
@@ -306,10 +347,14 @@ def test_duplicates_are_refused_when_adding(
     assert response.status_code == 409
     errors = response.json()["errors"]
     assert set(errors) == fields
+    codes = response.json()["error_codes"]
+    assert response.json()["code"] == "duplicate_connection"
     if "url" in fields:
         assert errors["url"] == "This server is already added as “GPU Server”."
+        assert codes["url"] == {"code": "url_duplicate", "params": {"name": "GPU Server"}}
     if "name" in fields:
         assert errors["name"] == "There's already a server named “GPU Server”."
+        assert codes["name"] == {"code": "name_duplicate", "params": {"name": "GPU Server"}}
     assert (data_dir / "connections.json").read_text() == before
 
 
@@ -347,6 +392,138 @@ def test_a_connection_is_not_its_own_duplicate(empty_client: TestClient) -> None
     assert response.status_code == 200
     assert response.json()["name"] == "gpu server"
     assert response.json()["color"] == "pink"
+
+
+# --- export and import ------------------------------------------------------------
+
+
+def without_ids(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{key: value for key, value in item.items() if key != "id"} for item in items]
+
+
+def test_export_is_a_file_to_download(client: TestClient) -> None:
+    client.post("/api/connections", json=connection(mac_address="aa-bb-cc-dd-ee-ff"))
+
+    response = client.get("/api/connections/export")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/json"
+    assert re.fullmatch(
+        r'attachment; filename="llamabarn-connections-\d{4}-\d{2}-\d{2}\.json"', response.headers["content-disposition"]
+    )
+    assert response.headers["cache-control"] == "no-store"
+    # The format of connections.json, so either file can be imported.
+    assert response.json() == client.get("/api/connections").json()
+
+
+def test_an_export_can_be_imported_elsewhere(client: TestClient, make_client: MakeClient, tmp_path: Path) -> None:
+    client.post(
+        "/api/connections",
+        json=connection(
+            color="teal",
+            chat_url="http://gpu.lan:3000/?models={model}",
+            mac_address="aa-bb-cc-dd-ee-ff",
+            wol_broadcast="192.168.1.255",
+        ),
+    )
+    exported = client.get("/api/connections/export").json()
+    elsewhere = make_client(ollama_url=None, data_dir=tmp_path / "elsewhere")
+
+    response = elsewhere.post("/api/connections/import", json=exported)
+
+    assert response.status_code == 200
+    body = response.json()
+    assert without_ids(body["imported"]) == without_ids(exported["connections"])
+    assert body["skipped"] == []
+    assert body["connections"] == elsewhere.get("/api/connections").json()["connections"] == body["imported"]
+    # Ids from another LlamaBarn mean nothing here: each import gets new ones.
+    assert {c["id"] for c in body["imported"]}.isdisjoint(c["id"] for c in exported["connections"])
+    assert saved_file(tmp_path / "elsewhere") == body["connections"]
+
+
+def test_servers_already_saved_are_skipped(client: TestClient, data_dir: Path) -> None:
+    exported = client.get("/api/connections/export").json()
+    before = (data_dir / "connections.json").read_text()
+
+    body = client.post("/api/connections/import", json=exported).json()
+
+    assert body["imported"] == []
+    assert body["skipped"] == [
+        {
+            "index": 0,
+            "name": "ollama.test",
+            "reason": "duplicate",
+            "errors": {
+                "url": "This server is already added as “ollama.test”.",
+                "name": "There's already a server named “ollama.test”.",
+            },
+            "error_codes": {
+                "url": {"code": "url_duplicate", "params": {"name": "ollama.test"}},
+                "name": {"code": "name_duplicate", "params": {"name": "ollama.test"}},
+            },
+        }
+    ]
+    assert (data_dir / "connections.json").read_text() == before
+
+
+def test_each_entry_is_checked_and_the_good_ones_imported(empty_client: TestClient, data_dir: Path) -> None:
+    entries = [
+        {"id": "old-1", "name": "GPU Server", "url": "HTTP://GPU.lan:11434/", "color": "TEAL", "notes": "ignored"},
+        {"name": "Copy of GPU", "url": "http://gpu.lan:11434"},  # the same server as the first entry
+        {"name": "Laptop", "url": "laptop.lan:11434"},  # no scheme
+        {"name": 42, "url": "http://nas.lan:11434"},  # not a string
+        "http://pi.lan:11434",  # not an object
+        {"name": "gpu server", "url": "http://other.lan:11434"},  # the first entry's name
+        {"name": "Mini", "url": "http://mini.lan:11434", "mac_address": "aa-bb-cc-dd-ee-ff"},
+    ]
+
+    response = empty_client.post("/api/connections/import", json={"connections": entries})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert [(c["name"], c["url"], c["color"], c["mac_address"]) for c in body["imported"]] == [
+        ("GPU Server", "http://gpu.lan:11434", "teal", None),
+        ("Mini", "http://mini.lan:11434", None, "AA:BB:CC:DD:EE:FF"),
+    ]
+    assert body["imported"][0]["id"] != "old-1"
+    assert [(s["index"], s["name"], s["reason"], s["error_codes"]) for s in body["skipped"]] == [
+        (1, "Copy of GPU", "duplicate", {"url": {"code": "url_duplicate", "params": {"name": "GPU Server"}}}),
+        (2, "Laptop", "invalid", {"url": {"code": "url_no_scheme", "params": {}}}),
+        (3, None, "invalid", {"name": {"code": "invalid", "params": {}}}),
+        (4, None, "invalid", {}),
+        (5, "gpu server", "duplicate", {"name": {"code": "name_duplicate", "params": {"name": "GPU Server"}}}),
+    ]
+    assert body["skipped"][1]["errors"]["url"].startswith("Start the URL with http:// or https://")
+    assert saved_file(data_dir) == body["connections"] == body["imported"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"connections": "http://gpu.lan:11434"},
+        {"connections": [connection()] * 501},
+        [connection()],
+    ],
+)
+def test_import_needs_a_list_of_connections(empty_client: TestClient, data_dir: Path, body: Any) -> None:
+    response = empty_client.post("/api/connections/import", json=body)
+
+    assert response.status_code == 422
+    assert not (data_dir / "connections.json").exists()
+
+
+def test_an_import_that_cannot_be_saved_changes_nothing(empty_client: TestClient, data_dir: Path) -> None:
+    data_dir.mkdir(parents=True)
+    data_dir.chmod(0o500)
+    try:
+        response = empty_client.post("/api/connections/import", json={"connections": [connection()]})
+    finally:
+        data_dir.chmod(0o755)
+
+    assert response.status_code == 500
+    assert response.json()["code"] == "store_failed"
+    assert empty_client.get("/api/connections").json() == {"connections": []}
 
 
 # --- seeding from OLLAMA_URL --------------------------------------------------------
@@ -460,6 +637,8 @@ def test_a_failed_save_changes_nothing(empty_client: TestClient, data_dir: Path)
 
     assert response.status_code == 500
     assert response.json()["detail"].startswith("Couldn't save")
+    assert response.json()["code"] == "store_failed"
+    assert response.json()["params"] == {"path": str(data_dir / "connections.json"), "reason": "Permission denied"}
     assert listed == {"connections": [created]}
 
 
@@ -470,10 +649,14 @@ MODEL_ROUTES = [
     ("GET", "/api/ps", None),
     ("GET", "/api/models", None),
     ("POST", "/api/unload", {"model": "llama3"}),
+    ("POST", "/api/load", {"model": "llama3"}),
     ("POST", "/api/models/show", {"model": "llama3"}),
     ("POST", "/api/models/tune", {"model": "llama3", "name": "llama3-tuned", "parameters": {"temperature": 0.2}}),
     ("DELETE", "/api/models", {"model": "llama3"}),
+    ("POST", "/api/models/copy", {"source": "llama3", "destination": "llama3-copy"}),
     ("POST", "/api/models/pull", {"model": "llama3"}),
+    ("GET", "/api/benchmarks", None),
+    ("POST", "/api/models/benchmark", {"model": "llama3"}),
 ]
 
 
@@ -485,6 +668,7 @@ def test_model_routes_without_any_connection_are_400(
 
     assert response.status_code == 400
     assert response.json()["detail"] == "No Ollama server is set up yet. Add a connection first."
+    assert response.json()["code"] == "no_connections"
 
 
 @pytest.mark.parametrize(("method", "path", "body"), MODEL_ROUTES)
@@ -498,6 +682,7 @@ def test_model_routes_need_a_known_connection(
 
     assert missing.status_code == 400
     assert missing.json()["detail"] == "Choose an Ollama server: add ?connection_id=… to the request."
+    assert missing.json()["code"] == "connection_required"
     assert unknown.status_code == 404
     assert unknown.json()["detail"] == "There is no connection with id nope."
     assert not ollama.calls
@@ -524,7 +709,11 @@ def test_errors_name_the_server(client: TestClient, ollama: respx.MockRouter) ->
     response = client.get("/api/models", params={"connection_id": other["id"]})
 
     assert response.status_code == 504
-    assert response.json()["detail"] == "Ollama on GPU Server did not answer in time."
+    assert response.json() == {
+        "detail": "Ollama on GPU Server did not answer in time.",
+        "code": "ollama_timeout",
+        "params": {"server": "GPU Server"},
+    }
 
 
 # --- POST /api/connections/test ---------------------------------------------------------------
@@ -547,22 +736,75 @@ def test_a_working_server_reports_its_version(empty_client: TestClient, ollama: 
     response = empty_client.post("/api/connections/test", json={"url": " HTTP://Other.Test:11434/ "})
 
     assert response.status_code == 200
-    assert response.json() == {"ok": True, "url": OTHER_URL, "version": "0.13.1", "error": None, "hint": None}
+    assert response.json() == {
+        "ok": True,
+        "url": OTHER_URL,
+        "version": "0.13.1",
+        "error": None,
+        "hint": None,
+        "error_code": None,
+        "error_params": None,
+    }
     assert empty_client.get("/api/connections").json() == {"connections": []}  # nothing saved
 
 
+WHERE = "other.test:11434"
+
+
 @pytest.mark.parametrize(
-    ("url", "side_effect", "error", "hint"),
+    ("url", "side_effect", "error", "hint", "code", "params"),
     [
-        (OTHER_URL, refused, "Connection refused by other.test:11434.", "set OLLAMA_HOST=0.0.0.0 there"),
-        ("http://other.test:8080", refused, "Connection refused by other.test:8080.", "Ollama's default port is 11434."),
-        (OTHER_URL, unknown_host, "Can't find a host named other.test.", "use the IP address instead"),
-        (OTHER_URL, httpx.ConnectTimeout("timed out"), "No answer from other.test:11434 within 0.5 s.", "Check that the machine is on"),
-        (OTHER_URL, httpx.ReadTimeout("timed out"), "other.test:11434 accepted the connection but didn't answer within 0.5 s.", "busy"),
+        (
+            OTHER_URL,
+            refused,
+            "Connection refused by other.test:11434.",
+            "set OLLAMA_HOST=0.0.0.0 there",
+            "refused",
+            {"where": WHERE, "port": 11434, "default_port": True},
+        ),
+        (
+            "http://other.test:8080",
+            refused,
+            "Connection refused by other.test:8080.",
+            "Ollama's default port is 11434.",
+            "refused",
+            {"where": "other.test:8080", "port": 11434, "default_port": False},
+        ),
+        (
+            OTHER_URL,
+            unknown_host,
+            "Can't find a host named other.test.",
+            "use the IP address instead",
+            "unknown_host",
+            {"host": "other.test"},
+        ),
+        (
+            OTHER_URL,
+            httpx.ConnectTimeout("timed out"),
+            "No answer from other.test:11434 within 0.5 s.",
+            "Check that the machine is on",
+            "no_answer",
+            {"where": WHERE, "seconds": 0.5},
+        ),
+        (
+            OTHER_URL,
+            httpx.ReadTimeout("timed out"),
+            "other.test:11434 accepted the connection but didn't answer within 0.5 s.",
+            "busy",
+            "slow_answer",
+            {"where": WHERE, "seconds": 0.5},
+        ),
     ],
 )
 def test_failures_are_explained(
-    empty_client: TestClient, ollama: respx.MockRouter, url: str, side_effect: Any, error: str, hint: str
+    empty_client: TestClient,
+    ollama: respx.MockRouter,
+    url: str,
+    side_effect: Any,
+    error: str,
+    hint: str,
+    code: str,
+    params: dict[str, Any],
 ) -> None:
     ollama.get(f"{url}/api/version").mock(side_effect=side_effect)
 
@@ -571,19 +813,74 @@ def test_failures_are_explained(
     assert result["ok"] is False
     assert result["error"] == error
     assert hint in result["hint"]
+    # The same, for the web UI to say in the reader's language.
+    assert result["error_code"] == code
+    assert result["error_params"] == params
+
+
+def ssl_failure(request: httpx.Request) -> None:
+    raise httpx.ConnectError("handshake failed", request=request) from ssl.SSLError(1, "WRONG_VERSION_NUMBER")
+
+
+def unreachable(request: httpx.Request) -> None:
+    raise httpx.ConnectError("unreachable", request=request) from OSError(errno.EHOSTUNREACH, "No route to host")
+
+
+def odd_failure(request: httpx.Request) -> None:
+    raise httpx.ConnectError("something odd", request=request)
 
 
 @pytest.mark.parametrize(
-    ("response", "error"),
+    ("failure", "code", "params"),
     [
-        (httpx.Response(404, text="404 page not found"), "other.test:11434 answered, but not like Ollama: it has no /api/version."),
-        (httpx.Response(401), "other.test:11434 refused access (HTTP 401)."),
-        (httpx.Response(200, html="<h1>Router</h1>"), "other.test:11434 answered, but it doesn't look like Ollama."),
-        (httpx.Response(503), "other.test:11434 answered HTTP 503."),
+        (ssl_failure, "tls_failed", {"where": WHERE}),
+        (unreachable, "unreachable", {"host": "other.test"}),
+        (odd_failure, "connect_failed", {"where": WHERE, "detail": "something odd"}),
+    ],
+)
+def test_rarer_failures_have_codes_too(
+    failure: Callable[[httpx.Request], None], code: str, params: dict[str, Any]
+) -> None:
+    with pytest.raises(httpx.TransportError) as caught:
+        failure(httpx.Request("GET", f"{OTHER_URL}/api/version"))
+
+    result = describe_transport_error(caught.value, OTHER_URL, 0.5)
+
+    assert result.code == code
+    assert result.params == params
+
+
+@pytest.mark.parametrize(
+    ("response", "error", "code", "params"),
+    [
+        (
+            httpx.Response(404, text="404 page not found"),
+            "other.test:11434 answered, but not like Ollama: it has no /api/version.",
+            "no_version_endpoint",
+            {"where": WHERE},
+        ),
+        (
+            httpx.Response(401),
+            "other.test:11434 refused access (HTTP 401).",
+            "access_denied",
+            {"where": WHERE, "status": 401},
+        ),
+        (
+            httpx.Response(200, html="<h1>Router</h1>"),
+            "other.test:11434 answered, but it doesn't look like Ollama.",
+            "not_ollama",
+            {"where": WHERE, "port": 11434},
+        ),
+        (httpx.Response(503), "other.test:11434 answered HTTP 503.", "http_error", {"where": WHERE, "status": 503}),
     ],
 )
 def test_servers_that_are_not_ollama(
-    empty_client: TestClient, ollama: respx.MockRouter, response: httpx.Response, error: str
+    empty_client: TestClient,
+    ollama: respx.MockRouter,
+    response: httpx.Response,
+    error: str,
+    code: str,
+    params: dict[str, Any],
 ) -> None:
     ollama.get(f"{OTHER_URL}/api/version").mock(return_value=response)
 
@@ -591,6 +888,8 @@ def test_servers_that_are_not_ollama(
 
     assert result["ok"] is False
     assert result["error"] == error
+    assert result["error_code"] == code
+    assert result["error_params"] == params
 
 
 def test_a_real_closed_port_is_refused(empty_client: TestClient, ollama: respx.MockRouter) -> None:
@@ -612,6 +911,7 @@ def test_an_invalid_url_is_not_tested(empty_client: TestClient, ollama: respx.Mo
 
     assert response.status_code == 422
     assert response.json()["errors"]["url"].startswith("Start the URL with http:// or https://")
+    assert response.json()["error_codes"] == {"url": {"code": "url_no_scheme", "params": {}}}
     assert not ollama.calls
 
 
@@ -625,10 +925,20 @@ def test_statuses_of_online_and_offline_servers(client: TestClient, ollama: resp
 
     statuses = client.get("/api/connections/status").json()["statuses"]
 
-    assert statuses[0] == {"id": client.params["connection_id"], "online": True, "version": "0.13.1", "error": None, "hint": None}
+    assert statuses[0] == {
+        "id": client.params["connection_id"],
+        "online": True,
+        "version": "0.13.1",
+        "error": None,
+        "hint": None,
+        "error_code": None,
+        "error_params": None,
+    }
     assert statuses[1]["id"] == other["id"]
     assert statuses[1]["online"] is False
     assert statuses[1]["error"] == "Connection refused by other.test:11434."
+    assert statuses[1]["error_code"] == "refused"
+    assert statuses[1]["error_params"] == {"where": "other.test:11434", "port": 11434, "default_port": True}
 
 
 def test_powered_off_servers_do_not_hold_up_the_others(make_client: MakeClient, ollama: respx.MockRouter) -> None:

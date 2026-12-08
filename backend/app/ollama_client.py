@@ -24,23 +24,38 @@ DEFAULT_TIMEOUT = httpx.Timeout(30.0, connect=5.0)
 CREATE_TIMEOUT = httpx.Timeout(600.0, connect=5.0)
 # A pull can run for hours; only the connection itself has a deadline.
 STREAM_TIMEOUT = httpx.Timeout(None, connect=5.0)
+# Loading a large model from disk into memory can take minutes on a slow disk.
+LOAD_TIMEOUT = httpx.Timeout(300.0, connect=5.0)
+# A benchmark loads the model if needed and then generates a few tokens.
+BENCHMARK_TIMEOUT = httpx.Timeout(180.0, connect=5.0)
 
 
 class OllamaUnavailable(Exception):
-    """Ollama could not be reached, or did not answer in time."""
+    """Ollama could not be reached, or did not answer in time.
 
-    def __init__(self, message: str, *, timed_out: bool = False) -> None:
+    `code` and `params` say the same as the message, for the web UI to translate.
+    """
+
+    def __init__(
+        self, message: str, *, timed_out: bool = False, code: str | None = None, params: dict[str, Any] | None = None
+    ) -> None:
         super().__init__(message)
         self.timed_out = timed_out
+        self.code = code
+        self.params = params or {}
 
 
 class OllamaError(Exception):
-    """Ollama answered with an error status."""
+    """Ollama answered with an error status. Its own messages come without a code."""
 
-    def __init__(self, status_code: int, message: str) -> None:
+    def __init__(
+        self, status_code: int, message: str, *, code: str | None = None, params: dict[str, Any] | None = None
+    ) -> None:
         super().__init__(message)
         self.status_code = status_code
         self.message = message
+        self.code = code
+        self.params = params or {}
 
 
 class OllamaClient:
@@ -67,11 +82,37 @@ class OllamaClient:
         # An empty generate request with keep_alive 0 evicts the model at once.
         await self._request("POST", "/api/generate", json={"model": model, "keep_alive": 0, "stream": False})
 
+    async def load(self, model: str, keep_alive: str | int) -> None:
+        """Load a model into memory now, to stay there for `keep_alive` (as Ollama takes it)."""
+        try:
+            # A generate request without a prompt only loads the model.
+            await self._request(
+                "POST",
+                "/api/generate",
+                json={"model": model, "keep_alive": keep_alive, "stream": False},
+                timeout=LOAD_TIMEOUT,
+            )
+        except OllamaError as exc:
+            # Embedding models can't generate; an embed request without input loads them.
+            if exc.status_code != 400 or "does not support generate" not in exc.message:
+                raise
+            await self._request(
+                "POST", "/api/embed", json={"model": model, "keep_alive": keep_alive}, timeout=LOAD_TIMEOUT
+            )
+
+    async def generate(self, payload: dict[str, Any], *, timeout: httpx.Timeout = DEFAULT_TIMEOUT) -> dict[str, Any]:
+        """One complete /api/generate answer (the payload should say `"stream": false`)."""
+        data = await self._request("POST", "/api/generate", json=payload, timeout=timeout)
+        return data if isinstance(data, dict) else {}
+
     async def create(self, payload: dict[str, Any]) -> None:
         await self._request("POST", "/api/create", json=payload, timeout=CREATE_TIMEOUT)
 
     async def delete(self, model: str) -> None:
         await self._request("DELETE", "/api/delete", json={"model": model})
+
+    async def copy(self, source: str, destination: str) -> None:
+        await self._request("POST", "/api/copy", json={"source": source, "destination": destination})
 
     async def open_pull(self, model: str) -> httpx.Response:
         """Start a pull and return the open NDJSON response; the caller must close it."""
@@ -112,13 +153,28 @@ class OllamaClient:
         try:
             return response.json()
         except ValueError as exc:
-            raise OllamaError(502, f"Ollama on {self.name} sent a response that is not JSON") from exc
+            raise OllamaError(
+                502,
+                f"Ollama on {self.name} sent a response that is not JSON",
+                code="ollama_bad_response",
+                params={"server": self.name},
+            ) from exc
 
     def _unavailable(self, exc: httpx.TransportError) -> OllamaUnavailable:
         if isinstance(exc, httpx.TimeoutException) and not isinstance(exc, httpx.ConnectTimeout):
-            return OllamaUnavailable(f"Ollama on {self.name} did not answer in time.", timed_out=True)
+            return OllamaUnavailable(
+                f"Ollama on {self.name} did not answer in time.",
+                timed_out=True,
+                code="ollama_timeout",
+                params={"server": self.name},
+            )
         failure = describe_transport_error(exc, self.base_url, DEFAULT_TIMEOUT.connect)
-        return OllamaUnavailable(f"Cannot reach {self.name}: {failure.error}")
+        return OllamaUnavailable(
+            f"Cannot reach {self.name}: {failure.error}",
+            code="ollama_unreachable",
+            # The reason is one of the probe's failures, with its own values.
+            params={"server": self.name, "reason": failure.code, **failure.params},
+        )
 
 
 def _models(data: Any) -> list[dict[str, Any]]:

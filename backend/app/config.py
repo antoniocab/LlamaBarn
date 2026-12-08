@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import socket
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,8 +24,54 @@ HEALTH_TIMEOUT = 2.0
 TEST_TIMEOUT = 4.0
 
 
+LOCALHOST_OLLAMA_URL = "http://localhost:11434"
+DOCKER_HOST = "host.docker.internal"
+DOCKER_HOST_OLLAMA_URL = f"http://{DOCKER_HOST}:11434"
+
+
 def _in_container() -> bool:
     return Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
+
+
+def _addresses(host: str) -> list[str]:
+    try:
+        found = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError):
+        return []
+    return sorted({str(info[4][0]) for info in found})
+
+
+def _is_own_address(address: str) -> bool:
+    """Whether the address belongs to this network (namespace): only then can a socket bind to it."""
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    try:
+        with socket.socket(family, socket.SOCK_DGRAM) as sock:
+            sock.bind((address, 0))
+    except OSError:
+        return False
+    return True
+
+
+def detect_local_ollama_url(
+    *,
+    in_container: Callable[[], bool] = _in_container,
+    resolve: Callable[[str], list[str]] = _addresses,
+    is_own_address: Callable[[str], bool] = _is_own_address,
+) -> str:
+    """Where an Ollama on the same machine is most likely reachable, to suggest it in the UI.
+
+    Outside a container: localhost. In one, host.docker.internal when that name
+    leads to the host (Docker Desktop, or `extra_hosts: host-gateway` on Linux).
+    It does not when the name doesn't resolve, nor with `network_mode: host`:
+    the container then shares the host's network, so the name points at one of
+    its own addresses, and localhost is the host itself.
+    """
+    if not in_container():
+        return LOCALHOST_OLLAMA_URL
+    addresses = resolve(DOCKER_HOST)
+    if not addresses or any(is_own_address(address) for address in addresses):
+        return LOCALHOST_OLLAMA_URL
+    return DOCKER_HOST_OLLAMA_URL
 
 
 @dataclass(frozen=True)
@@ -42,10 +90,12 @@ class Settings:
         return self.data_dir / "connections.json"
 
     @property
-    def local_ollama_url(self) -> str:
-        """Where an Ollama on the same machine usually is, to suggest it in the UI."""
-        host = "host.docker.internal" if _in_container() else "localhost"
-        return f"http://{host}:11434"
+    def benchmarks_file(self) -> Path:
+        return self.data_dir / "benchmarks.json"
+
+    @property
+    def presets_file(self) -> Path:
+        return self.data_dir / "presets.json"
 
     @classmethod
     def from_env(cls) -> Settings:

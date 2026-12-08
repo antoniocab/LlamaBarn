@@ -119,7 +119,11 @@ def test_wake_without_a_mac_is_400(empty_client: TestClient, sent: mock.MagicMoc
     response = empty_client.post(f"/api/connections/{gpu['id']}/wake", json={})
 
     assert response.status_code == 400
-    assert response.json()["detail"] == "GPU Server has no MAC address. Add one to its connection to use Wake-on-LAN."
+    assert response.json() == {
+        "detail": "GPU Server has no MAC address. Add one to its connection to use Wake-on-LAN.",
+        "code": "wake_no_mac",
+        "params": {"server": "GPU Server"},
+    }
     sent.assert_not_called()
 
 
@@ -137,7 +141,11 @@ def test_a_send_failure_is_reported(empty_client: TestClient, sent: mock.MagicMo
     response = empty_client.post(f"/api/connections/{gpu['id']}/wake", json={})
 
     assert response.status_code == 500
-    assert response.json()["detail"] == "Couldn't send the Wake-on-LAN packet to 192.168.1.255: Permission denied"
+    assert response.json() == {
+        "detail": "Couldn't send the Wake-on-LAN packet to 192.168.1.255: Permission denied",
+        "code": "wake_failed",
+        "params": {"broadcast": "192.168.1.255", "detail": "Permission denied"},
+    }
 
 
 @pytest.mark.parametrize(

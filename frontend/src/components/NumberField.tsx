@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useI18n } from '../lib/i18n'
 import { inputClass } from './ui'
 
 interface NumberFieldProps {
@@ -18,7 +19,8 @@ interface NumberFieldProps {
 /**
  * A text field for numbers. It keeps what the person types (such as "0.")
  * while reporting each valid value as it appears, and shows the current
- * value again when it loses focus.
+ * value again when it loses focus. Decimals show with the language's sign
+ * ("0,7" in Spanish); a point or a comma are both understood.
  */
 export function NumberField({
   id,
@@ -32,11 +34,14 @@ export function NumberField({
   describedBy,
   className = '',
 }: NumberFieldProps) {
+  const { format } = useI18n()
   const [draft, setDraft] = useState<string | null>(null)
 
   const parse = (text: string): number | undefined | null => {
-    if (text.trim() === '') return allowEmpty ? undefined : null
-    const number = Number(text)
+    const trimmed = text.trim()
+    if (trimmed === '') return allowEmpty ? undefined : null
+    if (!/^[+-]?(\d+([.,]\d*)?|[.,]\d+)$/.test(trimmed)) return null
+    const number = Number(trimmed.replace(',', '.'))
     if (!Number.isFinite(number) || number < min || number > max) return null
     if (integer && !Number.isInteger(number)) return null
     return number
@@ -50,7 +55,7 @@ export function NumberField({
       inputMode={integer ? 'numeric' : 'decimal'}
       autoComplete="off"
       spellCheck={false}
-      value={draft ?? (value === undefined ? '' : String(value))}
+      value={draft ?? (value === undefined ? '' : String(value).replace('.', format.decimalSeparator))}
       placeholder={placeholder}
       aria-invalid={invalid || undefined}
       aria-describedby={describedBy}

@@ -7,6 +7,8 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import { ToastProvider } from './components/Toasts'
+import { ExpertModeProvider } from './lib/expertMode'
+import { I18nProvider } from './lib/i18n'
 
 // The server menu and the notifications are popovers. Browsers from before
 // the Popover API (Safari < 17, Firefox < 125) get the polyfill, and only they.
@@ -19,8 +21,12 @@ if (!root) throw new Error('index.html has no #root element')
 
 createRoot(root).render(
   <StrictMode>
-    <ToastProvider>
-      <App />
-    </ToastProvider>
+    <I18nProvider>
+      <ExpertModeProvider>
+        <ToastProvider>
+          <App />
+        </ToastProvider>
+      </ExpertModeProvider>
+    </I18nProvider>
   </StrictMode>,
 )

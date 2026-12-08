@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { api, type Connection } from '../lib/api'
 import { shortHost } from '../lib/connections'
+import { errorText } from '../lib/errors'
+import { useI18n } from '../lib/i18n'
 import { ConnectionForm } from './ConnectionForm'
 import { AlertIcon, CloseIcon, TrashIcon } from './icons'
 import { Modal } from './Modal'
 import { ColorDot } from './NodeIdentity'
-import { buttonClass, errorMessage } from './ui'
+import { buttonClass } from './ui'
 
 interface ConnectionModalProps {
   open: boolean
@@ -32,9 +34,10 @@ export function ConnectionModal({ open, session, onClose, ...props }: Connection
 type EditorProps = Omit<ConnectionModalProps, 'open' | 'session'> & { titleId: string }
 
 function ConnectionEditor({ titleId, editing, connections, suggestedUrl, onClose, onSaved, onRemoved }: EditorProps) {
+  const { t, rich } = useI18n()
   const [confirming, setConfirming] = useState(false)
   const [removing, setRemoving] = useState(false)
-  const [removeError, setRemoveError] = useState<string | null>(null)
+  const [removeError, setRemoveError] = useState<unknown>(null)
   const cancelRemove = useRef<HTMLButtonElement>(null)
   const askRemove = useRef<HTMLButtonElement>(null)
   const wasConfirming = useRef(false)
@@ -54,7 +57,7 @@ function ConnectionEditor({ titleId, editing, connections, suggestedUrl, onClose
       await api.deleteConnection(editing.id)
       onRemoved(editing)
     } catch (error) {
-      setRemoveError(errorMessage(error))
+      setRemoveError(error)
     } finally {
       setRemoving(false)
     }
@@ -65,25 +68,26 @@ function ConnectionEditor({ titleId, editing, connections, suggestedUrl, onClose
       {editing && confirming && (
         <div>
           <h1 id={titleId} className="text-lg font-semibold text-ink">
-            Remove {editing.name}?
+            {t('connection.remove_title', { server: editing.name })}
           </h1>
           <p className="mt-2 text-hay">
-            LlamaBarn forgets <span className="text-ink">{editing.name}</span> (
-            <span className="font-mono text-sm">{shortHost(editing.url)}</span>). Nothing changes on that machine: its
-            models stay installed, and you can add it again later.
+            {rich('connection.remove_body', {
+              server: <span className="text-ink">{editing.name}</span>,
+              host: <span className="font-mono text-sm">{shortHost(editing.url)}</span>,
+            })}
           </p>
-          {removeError && (
+          {removeError !== null && (
             <p role="alert" className="mt-4 flex gap-2 rounded-lg border border-alarm/40 bg-alarm/10 p-3 text-[#ffc2c8]">
               <AlertIcon className="mt-0.5 shrink-0" />
-              {removeError}
+              {errorText(removeError, t)}
             </p>
           )}
           <div className="mt-6 flex justify-end gap-2">
             <button ref={cancelRemove} type="button" className={buttonClass.secondary} onClick={() => setConfirming(false)}>
-              Cancel
+              {t('common.cancel')}
             </button>
             <button type="button" className={buttonClass.danger} onClick={remove} disabled={removing}>
-              {removing ? 'Removing…' : 'Remove'}
+              {removing ? t('connection.removing') : t('connection.remove')}
             </button>
           </div>
         </div>
@@ -97,21 +101,28 @@ function ConnectionEditor({ titleId, editing, connections, suggestedUrl, onClose
               {editing ? (
                 <span className="flex items-center gap-2.5">
                   <ColorDot color={editing.color} size={12} />
-                  <span className="min-w-0 [overflow-wrap:anywhere]">Edit {editing.name}</span>
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    {t('connection.edit_title', { server: editing.name })}
+                  </span>
                 </span>
               ) : (
-                'Add an Ollama server'
+                t('connection.add_title')
               )}
             </h1>
             <p className="mt-1 text-hay">
               {editing ? (
                 <span className="font-mono text-sm">{shortHost(editing.url)}</span>
               ) : (
-                'Another server to manage from LlamaBarn, on this network or over your VPN.'
+                t('connection.add_intro')
               )}
             </p>
           </div>
-          <button type="button" className={`${buttonClass.icon} -mt-1 -mr-2`} onClick={onClose} aria-label="Close">
+          <button
+            type="button"
+            className={`${buttonClass.icon} -mt-1 -mr-2`}
+            onClick={onClose}
+            aria-label={t('common.close')}
+          >
             <CloseIcon />
           </button>
         </div>
@@ -120,8 +131,8 @@ function ConnectionEditor({ titleId, editing, connections, suggestedUrl, onClose
             connections={connections}
             editing={editing ?? undefined}
             suggestedUrl={editing ? undefined : suggestedUrl}
-            submitLabel="Save"
-            busyLabel="Saving…"
+            submitLabel={t('common.save')}
+            busyLabel={t('common.saving')}
             save={(input) => (editing ? api.updateConnection(editing.id, input) : api.createConnection(input))}
             onSaved={(connection) => onSaved(connection, !editing)}
             onCancel={onClose}
@@ -135,7 +146,7 @@ function ConnectionEditor({ titleId, editing, connections, suggestedUrl, onClose
                   onClick={() => setConfirming(true)}
                 >
                   <TrashIcon />
-                  Remove
+                  {t('connection.remove')}
                 </button>
               )
             }

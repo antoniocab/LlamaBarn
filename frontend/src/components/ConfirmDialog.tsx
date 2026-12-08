@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from 'react'
+import { useI18n } from '../lib/i18n'
 import { AlertIcon } from './icons'
 import { Modal } from './Modal'
 import { buttonClass } from './ui'
@@ -27,6 +28,7 @@ export function ConfirmDialog({
   onConfirm,
   onClose,
 }: ConfirmDialogProps) {
+  const { t } = useI18n()
   const titleId = useId()
   return (
     <Modal open={open} onClose={onClose} labelledBy={titleId} className="modal">
@@ -43,7 +45,7 @@ export function ConfirmDialog({
         )}
         <div className="mt-6 flex justify-end gap-2">
           <button type="button" className={buttonClass.secondary} onClick={onClose} data-autofocus>
-            Cancel
+            {t('common.cancel')}
           </button>
           <button type="button" className={buttonClass.danger} onClick={onConfirm} disabled={busy}>
             {busy ? busyLabel : confirmLabel}

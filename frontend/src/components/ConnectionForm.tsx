@@ -12,14 +12,17 @@ import {
   type Field,
   type FieldErrors,
 } from '../lib/connections'
+import { describeFailure, errorText, problemText } from '../lib/errors'
+import { useExpertMode } from '../lib/expertMode'
+import { useI18n } from '../lib/i18n'
 import { AlertIcon, CheckIcon, ChevronIcon } from './icons'
-import { buttonClass, errorMessage, inputClass } from './ui'
+import { buttonClass, inputClass } from './ui'
 
 type TestState =
   | { phase: 'idle' }
   | { phase: 'testing' }
   | { phase: 'done'; result: TestResult }
-  | { phase: 'error'; message: string }
+  | { phase: 'error'; error: unknown }
 
 interface ConnectionFormProps {
   /** Saved servers, to point out a duplicate before sending anything. */
@@ -50,19 +53,21 @@ function initialValues(connections: Connection[], editing?: Connection): Connect
   }
 }
 
-const LABELS: Record<Field, string> = {
-  name: 'Name',
-  url: 'Ollama URL',
-  color: 'Accent color',
-  chat_url: 'Chat URL',
-  mac_address: 'MAC address',
-  wol_broadcast: 'Broadcast address',
-}
-
 function without(errors: FieldErrors, field: Field): FieldErrors {
   const next = { ...errors }
   delete next[field]
   return next
+}
+
+/** The API's problems with single fields, with its English message for codes without a translation. */
+function apiProblems(error: ApiError): FieldErrors {
+  const found: FieldErrors = {}
+  for (const [name, message] of Object.entries(error.fields)) {
+    if (!(FIELDS as string[]).includes(name)) continue
+    const problem = error.fieldCodes[name]
+    found[name as Field] = { code: problem?.code ?? '', params: problem?.params, message }
+  }
+  return found
 }
 
 /**
@@ -83,6 +88,8 @@ export function ConnectionForm({
   extraActions,
   focusFirst = false,
 }: ConnectionFormProps) {
+  const { t, rich } = useI18n()
+  const { expert } = useExpertMode()
   const base = useId()
   const idOf = (field: Field) => `${base}-${field}`
   const [values, setValues] = useState(() => initialValues(connections, editing))
@@ -94,7 +101,7 @@ export function ConnectionForm({
   const [test, setTest] = useState<TestState>({ phase: 'idle' })
   const testRound = useRef(0)
   const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<unknown>(null)
   const [announcement, setAnnouncement] = useState('')
   const announceTimer = useRef<number | undefined>(undefined)
 
@@ -140,14 +147,17 @@ export function ConnectionForm({
     setAnnouncement('')
   }
 
+  const label = (field: Field) => t(`field.${field}`)
+
   const blur = (field: Field) => {
     if (!edited.current.has(field)) return
-    const message = findProblems(values)[field]
-    if (!message) return
-    setErrors((current) => ({ ...current, [field]: message }))
+    const problem = findProblems(values)[field]
+    if (!problem) return
+    setErrors((current) => ({ ...current, [field]: problem }))
     // One message, a moment after the screen reader has announced the next field.
     window.clearTimeout(announceTimer.current)
-    announceTimer.current = window.setTimeout(() => setAnnouncement(`${LABELS[field]}: ${message}`), 500)
+    const message = t('form.announce', { field: label(field), problem: problemText(problem, t) })
+    announceTimer.current = window.setTimeout(() => setAnnouncement(message), 500)
   }
 
   const runTest = async () => {
@@ -164,13 +174,13 @@ export function ConnectionForm({
       if (round === testRound.current) setTest({ phase: 'done', result })
     } catch (error) {
       if (round !== testRound.current) return
-      const urlProblem = error instanceof ApiError ? error.fields.url : undefined
+      const urlProblem = error instanceof ApiError ? apiProblems(error).url : undefined
       if (urlProblem) {
         focusTarget.current = 'url'
         setTest({ phase: 'idle' })
         setErrors((current) => ({ ...current, url: urlProblem }))
       } else {
-        setTest({ phase: 'error', message: errorMessage(error) })
+        setTest({ phase: 'error', error })
       }
     }
   }
@@ -189,46 +199,43 @@ export function ConnectionForm({
       const saved = await save(toInput(values))
       onSaved(saved)
     } catch (error) {
-      if (error instanceof ApiError && Object.keys(error.fields).length > 0) showProblems(error.fields as FieldErrors)
-      else setSaveError(errorMessage(error))
+      const problems = error instanceof ApiError ? apiProblems(error) : {}
+      if (Object.keys(problems).length > 0) showProblems(problems)
+      else setSaveError(error)
     } finally {
       setSaving(false)
     }
   }
 
+  const problem = (name: Field) => {
+    const found = errors[name]
+    return found ? problemText(found, t) : undefined
+  }
+
   const field = (name: Field) => ({
     id: idOf(name),
+    label: label(name),
     value: values[name],
-    error: errors[name],
+    error: problem(name),
     onChange: (value: string) => change(name, value),
     onBlur: () => blur(name),
   })
 
+  // Expert mode leaves out the explanations, not the problems.
+  const hint = (text: ReactNode) => (expert ? undefined : text)
+
   return (
     <form noValidate onSubmit={submit} className="space-y-5">
-      <TextField
-        {...field('name')}
-        label={LABELS.name}
-        hint="How LlamaBarn shows this server, such as GPU Server."
-        required
-        focusFirst={focusFirst}
-      />
+      <TextField {...field('name')} hint={hint(t('form.hint.name'))} required focusFirst={focusFirst} />
 
-      <TextField
-        {...field('url')}
-        label={LABELS.url}
-        hint="Where Ollama listens, starting with http:// or https://. Its default port is 11434."
-        type="url"
-        required
-        machine
-      >
+      <TextField {...field('url')} hint={hint(t('form.hint.url'))} type="url" required machine>
         {suggestedUrl && !values.url.trim() && (
           <button
             type="button"
             className="mt-1.5 text-sm text-ember underline-offset-4 hover:underline"
             onClick={() => change('url', suggestedUrl)}
           >
-            Use <span className="font-mono">{suggestedUrl}</span>
+            {rich('form.use_url', { url: <span className="font-mono">{suggestedUrl}</span> })}
           </button>
         )}
         <div className="mt-2.5 flex flex-wrap items-start gap-x-3 gap-y-2">
@@ -238,7 +245,7 @@ export function ConnectionForm({
             onClick={runTest}
             disabled={test.phase === 'testing'}
           >
-            {test.phase === 'testing' ? 'Testing…' : 'Test Connection'}
+            {test.phase === 'testing' ? t('form.testing') : t('form.test')}
           </button>
           <div role="status" className="min-w-0 flex-1 basis-60 pt-1.5 text-sm">
             <TestOutcome test={test} />
@@ -249,22 +256,21 @@ export function ConnectionForm({
       <ColorField
         name={idOf('color')}
         value={values.color}
-        error={errors.color}
+        error={problem('color')}
         errorId={`${idOf('color')}-error`}
         onChange={(value) => change('color', value)}
       />
 
       <TextField
         {...field('chat_url')}
-        label={LABELS.chat_url}
         optional
-        hint={
-          <>
-            A chat app for this server’s models, such as Open WebUI. <span className="font-mono">{'{model}'}</span>{' '}
-            becomes the model’s name, e.g.{' '}
+        // Kept in expert mode: it says how to write the field.
+        hint={rich('form.hint.chat_url', {
+          placeholder: <span className="font-mono">{'{model}'}</span>,
+          example: (
             <span className="font-mono [overflow-wrap:anywhere]">{'http://192.168.1.50:3000/?models={model}'}</span>
-          </>
-        }
+          ),
+        })}
         type="url"
         machine
       />
@@ -276,35 +282,30 @@ export function ConnectionForm({
       >
         <summary className="flex cursor-pointer list-none items-center gap-2 rounded-xl px-3.5 py-3 font-medium text-ink [&::-webkit-details-marker]:hidden">
           <ChevronIcon size={14} className="text-hay transition-transform group-open/wol:rotate-90" />
-          Wake-on-LAN <span className="font-normal text-hay">(Optional)</span>
+          {t('form.wol')} <span className="font-normal text-hay">{t('common.optional')}</span>
         </summary>
         <div className="space-y-4 border-t border-rail px-3.5 pt-3.5 pb-4">
-          <p className="text-xs text-hay">
-            Lets LlamaBarn switch this machine on. Wake-on-LAN has to be enabled in its firmware and network settings,
-            and LlamaBarn has to be on the same network; in Docker, that takes{' '}
-            <span className="font-mono">network_mode: host</span>.
-          </p>
-          <TextField
-            {...field('mac_address')}
-            label={LABELS.mac_address}
-            hint="Of the machine’s network card, like AA:BB:CC:DD:EE:FF."
-            machine
-          />
+          {!expert && (
+            <p className="text-xs text-hay">
+              {rich('form.hint.wol', { mode: <span className="font-mono">network_mode: host</span> })}
+            </p>
+          )}
+          <TextField {...field('mac_address')} hint={hint(t('form.hint.mac_address'))} machine />
           <TextField
             {...field('wol_broadcast')}
-            label={LABELS.wol_broadcast}
             optional
-            hint="Your network’s broadcast address, like 192.168.1.255. Leave it empty to use 255.255.255.255."
+            hint={hint(t('form.hint.wol_broadcast'))}
+            placeholder="255.255.255.255"
             inputMode="decimal"
             machine
           />
         </div>
       </details>
 
-      {saveError && (
+      {saveError !== null && (
         <p role="alert" className="flex gap-2 rounded-lg border border-alarm/40 bg-alarm/10 p-3 text-sm text-[#ffc2c8]">
           <AlertIcon className="mt-0.5 shrink-0" />
-          {saveError}
+          {errorText(saveError, t)}
         </p>
       )}
 
@@ -313,7 +314,7 @@ export function ConnectionForm({
         <div className="ml-auto flex gap-2">
           {onCancel && (
             <button type="button" className={buttonClass.secondary} onClick={onCancel}>
-              Cancel
+              {t('common.cancel')}
             </button>
           )}
           <button type="submit" className={buttonClass.primary} disabled={saving}>
@@ -330,20 +331,25 @@ export function ConnectionForm({
 }
 
 function TestOutcome({ test }: { test: TestState }) {
+  const { t, rich } = useI18n()
   if (test.phase === 'idle') return null
-  if (test.phase === 'testing') return <p className="text-hay">Connecting…</p>
+  if (test.phase === 'testing') return <p className="text-hay">{t('form.connecting')}</p>
   if (test.phase === 'done' && test.result.ok) {
     return (
       <p className="flex gap-1.5 text-sprout">
         <CheckIcon size={15} className="mt-0.5 shrink-0" />
         <span>
-          Connected to Ollama {test.result.version} at <span className="font-mono">{shortHost(test.result.url)}</span>
+          {rich('form.connected', {
+            version: test.result.version ?? '',
+            where: <span className="font-mono">{shortHost(test.result.url)}</span>,
+          })}
         </span>
       </p>
     )
   }
-  const error = test.phase === 'done' ? (test.result.error ?? 'Ollama didn’t answer.') : test.message
-  const hint = test.phase === 'done' ? test.result.hint : null
+  const failure = test.phase === 'done' ? describeFailure(test.result, t) : { error: errorText(test.error, t), hint: null }
+  const error = failure.error ?? t('form.no_answer')
+  const hint = failure.hint
   return (
     <div>
       <p className="flex gap-1.5 text-alarm">
@@ -360,6 +366,7 @@ interface TextFieldProps {
   label: string
   optional?: boolean
   hint?: ReactNode
+  placeholder?: string
   value: string
   error?: string
   onChange: (value: string) => void
@@ -379,6 +386,7 @@ function TextField({
   label,
   optional = false,
   hint,
+  placeholder,
   value,
   error,
   onChange,
@@ -390,6 +398,7 @@ function TextField({
   focusFirst = false,
   children,
 }: TextFieldProps) {
+  const { t } = useI18n()
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
   const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined
@@ -397,7 +406,7 @@ function TextField({
     <div>
       <label htmlFor={id} className="font-medium text-ink">
         {label}
-        {optional && <span className="font-normal text-hay"> (optional)</span>}
+        {optional && <span className="font-normal text-hay"> {t('common.optional')}</span>}
       </label>
       {hint && (
         <p id={hintId} className="mt-0.5 text-xs text-hay">
@@ -409,6 +418,7 @@ function TextField({
         type={type}
         inputMode={inputMode}
         value={value}
+        placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
         onBlur={onBlur}
         required={required}
@@ -437,10 +447,12 @@ interface ColorFieldProps {
 
 /** The palette as native radio buttons: arrow keys move between colors. */
 function ColorField({ name, value, error, errorId, onChange }: ColorFieldProps) {
+  const { t } = useI18n()
+  const { expert } = useExpertMode()
   return (
     <fieldset aria-describedby={error ? errorId : undefined}>
-      <legend className="font-medium text-ink">{LABELS.color}</legend>
-      <p className="mt-0.5 text-xs text-hay">Marks this server in the server menu and along the top of the page.</p>
+      <legend className="font-medium text-ink">{t('field.color')}</legend>
+      {!expert && <p className="mt-0.5 text-xs text-hay">{t('form.hint.color')}</p>}
       <div className="mt-2 flex flex-wrap gap-1.5">
         {PALETTE.map((swatch) => (
           <label
@@ -462,7 +474,7 @@ function ColorField({ name, value, error, errorId, onChange }: ColorFieldProps) 
             >
               <CheckIcon size={15} strokeWidth={2.6} className="hidden text-night group-has-[:checked]/swatch:block" />
             </span>
-            <span className="sr-only">{swatch.label}</span>
+            <span className="sr-only">{t(`color.${swatch.id}`)}</span>
           </label>
         ))}
       </div>
@@ -472,11 +484,12 @@ function ColorField({ name, value, error, errorId, onChange }: ColorFieldProps) 
 }
 
 function ErrorText({ id, children }: { id: string; children: ReactNode }) {
+  const { t } = useI18n()
   return (
     <p id={id} className="mt-1.5 flex gap-1.5 text-sm text-alarm">
       <AlertIcon size={15} className="mt-0.5 shrink-0" />
       <span>
-        <span className="sr-only">Error:</span> {children}
+        <span className="sr-only">{t('common.error')}</span> {children}
       </span>
     </p>
   )

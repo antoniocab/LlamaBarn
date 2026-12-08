@@ -426,6 +426,52 @@
   }
 }
 
+/*
+ * How long a model loaded from the table stays in memory: an auto popover
+ * anchored to its Load button (each button names its own anchor inline).
+ * Without anchor positioning, a script places it under the button.
+ */
+.load-panel {
+  min-inline-size: 11rem;
+  padding: 0.375rem;
+  border: 1px solid var(--color-rail-strong);
+  border-radius: 0.75rem;
+  background-color: var(--color-stall);
+  color: var(--color-ink);
+  box-shadow: 0 24px 60px -20px rgb(0 0 0 / 0.85);
+  opacity: 0;
+  transition-property: opacity, display, overlay;
+  transition-duration: 0.15s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@supports (position-area: block-end) {
+  .load-panel {
+    position-area: block-end span-inline-start;
+    position-try-fallbacks: flip-block;
+    inset: auto;
+    margin: 0.25rem 0 0;
+  }
+}
+
+@supports not (position-area: block-end) {
+  .load-panel {
+    position: fixed;
+    margin: 0;
+  }
+}
+
+.load-panel:is(:popover-open, .\:popover-open) {
+  opacity: 1;
+}
+
+@starting-style {
+  .load-panel:is(:popover-open, .\:popover-open) {
+    opacity: 0;
+  }
+}
+
 /* Notifications: a manual popover in the bottom right corner. */
 .toasts {
   position: fixed;
@@ -467,5 +513,20 @@
 @keyframes row-new {
   from {
     background-color: rgb(249 115 22 / 0.18);
+  }
+}
+
+/* The command palette: a .modal near the top, where the eye already is. */
+@layer components {
+  .palette {
+    width: min(38rem, calc(100vw - 2rem));
+    max-height: min(34rem, calc(100dvh - 2rem));
+    margin: min(12dvh, 6rem) auto auto;
+    overflow: hidden;
+  }
+
+  .palette[open] {
+    display: flex;
+    flex-direction: column;
   }
 }

@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { fakeBackend, reply } from './test/backend'
+import { APP_VERSION, fakeBackend, reply } from './test/backend'
 import { gpu, laptop, localModel, workstation } from './test/data'
 import { advance, renderApp } from './test/render'
 
@@ -292,7 +292,7 @@ describe('when the LlamaBarn server is down', () => {
 
     backend.on('GET', '/api/health', () => ({
       status: 'ok',
-      app_version: '1.1.0',
+      app_version: APP_VERSION,
       connections: 1,
       local_ollama_url: 'http://localhost:11434',
     }))

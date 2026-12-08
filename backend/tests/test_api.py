@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -52,7 +53,12 @@ def tag(name: str, modified_at: str, size: int, **details: Any) -> dict[str, Any
 # --- /api/health and the API reference -------------------------------------
 
 
-def test_health_reports_the_app_without_calling_ollama(client: TestClient, ollama: respx.MockRouter) -> None:
+@pytest.mark.parametrize("local_url", ["http://localhost:11434", "http://host.docker.internal:11434"])
+def test_health_reports_the_app_without_calling_ollama(
+    make_client: Any, ollama: respx.MockRouter, monkeypatch: pytest.MonkeyPatch, local_url: str
+) -> None:
+    monkeypatch.setattr(main, "detect_local_ollama_url", lambda: local_url)
+    client = make_client()
     version = ollama.get("/api/version")
 
     response = client.get("/api/health")
@@ -62,9 +68,25 @@ def test_health_reports_the_app_without_calling_ollama(client: TestClient, ollam
         "status": "ok",
         "app_version": __version__,
         "connections": 1,
-        "local_ollama_url": "http://localhost:11434",
+        "local_ollama_url": local_url,
     }
     assert not version.called
+
+
+def test_a_slow_name_lookup_does_not_hold_up_the_start(make_client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow() -> str:
+        time.sleep(0.6)
+        return "http://host.docker.internal:11434"
+
+    monkeypatch.setattr(main, "DETECT_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(main, "detect_local_ollama_url", slow)
+
+    started = time.monotonic()
+    client = make_client()
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 0.5
+    assert client.get("/api/health").json()["local_ollama_url"] == "http://localhost:11434"
 
 
 def test_api_reference_ends_with_a_way_back_to_the_dashboard(client: TestClient) -> None:
@@ -86,7 +108,17 @@ def test_unreachable_ollama_is_a_502(client: TestClient, ollama: respx.MockRoute
     response = client.get("/api/ps")
 
     assert response.status_code == 502
-    assert response.json()["detail"] == "Cannot reach ollama.test: Connection refused by ollama.test:11434."
+    assert response.json() == {
+        "detail": "Cannot reach ollama.test: Connection refused by ollama.test:11434.",
+        "code": "ollama_unreachable",
+        "params": {
+            "server": "ollama.test",
+            "reason": "refused",
+            "where": "ollama.test:11434",
+            "port": 11434,
+            "default_port": True,
+        },
+    }
 
 
 def test_slow_ollama_is_a_504(client: TestClient, ollama: respx.MockRouter) -> None:
@@ -95,7 +127,11 @@ def test_slow_ollama_is_a_504(client: TestClient, ollama: respx.MockRouter) -> N
     response = client.get("/api/models")
 
     assert response.status_code == 504
-    assert response.json()["detail"] == "Ollama on ollama.test did not answer in time."
+    assert response.json() == {
+        "detail": "Ollama on ollama.test did not answer in time.",
+        "code": "ollama_timeout",
+        "params": {"server": "ollama.test"},
+    }
 
 
 def test_ollama_server_errors_are_a_502(client: TestClient, ollama: respx.MockRouter) -> None:
@@ -194,6 +230,78 @@ def test_unload_sends_keep_alive_zero(client: TestClient, ollama: respx.MockRout
     assert sent_json(route) == {"model": "qwen3:8b", "keep_alive": 0, "stream": False}
 
 
+@pytest.mark.parametrize(
+    ("keep_alive", "sent"),
+    [
+        ("5m", "5m"),
+        ("1h30m", "1h30m"),
+        # Ollama reads a string as a Go duration, which needs a unit: -1 goes as a number.
+        ("-1", -1),
+        (-1, -1),
+        ("300", 300),
+        (90, 90),
+    ],
+)
+def test_load_asks_ollama_to_load_the_model(
+    client: TestClient, ollama: respx.MockRouter, keep_alive: str | int, sent: str | int
+) -> None:
+    route = ollama.post("/api/generate").respond(json={"model": "qwen3:8b", "done": True, "done_reason": "load"})
+
+    response = client.post("/api/load", json={"model": "qwen3:8b", "keep_alive": keep_alive})
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "loaded", "model": "qwen3:8b"}
+    assert sent_json(route) == {"model": "qwen3:8b", "keep_alive": sent, "stream": False}
+
+
+def test_load_keeps_the_model_five_minutes_by_default(client: TestClient, ollama: respx.MockRouter) -> None:
+    route = ollama.post("/api/generate").respond(json={"done": True})
+
+    assert client.post("/api/load", json={"model": "qwen3:8b"}).status_code == 200
+    assert sent_json(route)["keep_alive"] == "5m"
+
+
+def test_load_waits_long_for_big_models(client: TestClient, ollama: respx.MockRouter) -> None:
+    route = ollama.post("/api/generate").respond(json={"done": True})
+
+    client.post("/api/load", json={"model": "qwen3:235b"})
+
+    timeout = route.calls.last.request.extensions["timeout"]
+    assert timeout["read"] >= 180
+    assert timeout["connect"] <= 10
+
+
+def test_load_of_an_embedding_model_uses_embed(client: TestClient, ollama: respx.MockRouter) -> None:
+    ollama.post("/api/generate").respond(400, json={"error": '"nomic-embed-text:latest" does not support generate'})
+    embed = ollama.post("/api/embed").respond(json={"model": "nomic-embed-text:latest", "embeddings": []})
+
+    response = client.post("/api/load", json={"model": "nomic-embed-text:latest", "keep_alive": "30m"})
+
+    assert response.status_code == 200
+    assert sent_json(embed) == {"model": "nomic-embed-text:latest", "keep_alive": "30m"}
+
+
+@pytest.mark.parametrize("keep_alive", [0, "0", "0s", "0m0s", "soon", "5 minutes", "", True, 1.5])
+def test_load_refuses_a_keep_alive_that_would_not_keep_the_model(
+    client: TestClient, ollama: respx.MockRouter, keep_alive: Any
+) -> None:
+    route = ollama.post("/api/generate")
+
+    response = client.post("/api/load", json={"model": "qwen3:8b", "keep_alive": keep_alive})
+
+    assert response.status_code == 422
+    assert not route.called
+
+
+def test_load_passes_ollama_errors_through(client: TestClient, ollama: respx.MockRouter) -> None:
+    ollama.post("/api/generate").respond(500, json={"error": "model requires more system memory (24 GiB) than is available"})
+
+    response = client.post("/api/load", json={"model": "qwen3:32b"})
+
+    assert response.status_code == 502
+    assert response.json() == {"detail": "model requires more system memory (24 GiB) than is available"}
+
+
 def test_unload_of_an_unknown_model_is_a_404(client: TestClient, ollama: respx.MockRouter) -> None:
     ollama.post("/api/generate").respond(404, json={"error": "model 'nope' not found"})
 
@@ -290,6 +398,8 @@ def test_show_parses_the_parameters_block(client: TestClient, ollama: respx.Mock
     assert body["parameter_count"] == 8_190_735_360
     assert body["capabilities"] == ["completion", "tools", "thinking"]
     assert body["quantization_level"] == "Q4_K_M"
+    assert body["modelfile"] == "FROM ..."
+    assert body["template"] == "{{ .Prompt }}"
 
 
 def test_show_of_a_model_without_parameters(client: TestClient, ollama: respx.MockRouter) -> None:
@@ -300,6 +410,118 @@ def test_show_of_a_model_without_parameters(client: TestClient, ollama: respx.Mo
     assert body["parameters"] == {}
     assert body["system"] is None
     assert body["context_length"] is None
+    assert body["layer_count"] is None
+    assert body["head_count_kv"] is None
+    assert body["modelfile"] is None
+    assert body["template"] is None
+
+
+def test_show_passes_the_modelfile_and_template_as_they_are(client: TestClient, ollama: respx.MockRouter) -> None:
+    modelfile = '# Modelfile generated by "ollama show"\nFROM /models/blobs/sha256-1\nTEMPLATE """{{ .Prompt }}"""\nPARAMETER top_k 20\n'
+    template = "{{- if .System }}<|im_start|>system\n{{ .System }}<|im_end|>\n{{ end }}"
+    ollama.post("/api/show").respond(json={"modelfile": modelfile, "template": template, "details": {}})
+
+    body = client.post("/api/models/show", json={"model": "qwen3:8b"}).json()
+
+    assert body["modelfile"] == modelfile
+    assert body["template"] == template
+
+
+@pytest.mark.parametrize("value", ["", None, 42, ["FROM x"]])
+def test_an_empty_or_odd_modelfile_is_none(client: TestClient, ollama: respx.MockRouter, value: Any) -> None:
+    ollama.post("/api/show").respond(json={"modelfile": value, "template": value, "details": {}})
+
+    body = client.post("/api/models/show", json={"model": "qwen3:8b"}).json()
+
+    assert body["modelfile"] is None
+    assert body["template"] is None
+
+
+METADATA = ("layer_count", "head_count", "head_count_kv", "embedding_length", "key_length", "value_length")
+
+
+def show_metadata(client: TestClient, ollama: respx.MockRouter, model_info: dict[str, Any]) -> dict[str, Any]:
+    ollama.post("/api/show").respond(json={"details": {}, "model_info": model_info})
+    body = client.post("/api/models/show", json={"model": "some:model"}).json()
+    return {key: body[key] for key in METADATA}
+
+
+def test_show_reads_layers_and_attention_from_the_metadata(client: TestClient, ollama: respx.MockRouter) -> None:
+    metadata = show_metadata(
+        client,
+        ollama,
+        {
+            "general.architecture": "qwen3",
+            "qwen3.block_count": 36,
+            "qwen3.attention.head_count": 32,
+            "qwen3.attention.head_count_kv": 8,
+            "qwen3.embedding_length": 4096,
+            "qwen3.attention.key_length": 128,
+            "qwen3.attention.value_length": 128,
+            # Keys of another architecture don't count.
+            "llama.block_count": 80,
+        },
+    )
+
+    assert metadata == {
+        "layer_count": 36,
+        "head_count": 32,
+        "head_count_kv": 8,
+        "embedding_length": 4096,
+        "key_length": 128,
+        "value_length": 128,
+    }
+
+
+def test_without_grouped_query_attention_every_head_has_its_keys(client: TestClient, ollama: respx.MockRouter) -> None:
+    metadata = show_metadata(
+        client,
+        ollama,
+        {
+            "general.architecture": "llama",
+            "llama.block_count": 32,
+            "llama.attention.head_count": 32,
+            "llama.embedding_length": 4096,
+        },
+    )
+
+    assert metadata == {
+        "layer_count": 32,
+        "head_count": 32,
+        "head_count_kv": 32,  # as llama.cpp reads a model without the key
+        "embedding_length": 4096,
+        "key_length": None,
+        "value_length": None,
+    }
+
+
+@pytest.mark.parametrize("head_count_kv", [[0, 8, 0, 8], None, "8", True, 0, -4, 8.0])
+def test_values_that_are_not_one_count_are_left_out(
+    client: TestClient, ollama: respx.MockRouter, head_count_kv: Any
+) -> None:
+    metadata = show_metadata(
+        client,
+        ollama,
+        {
+            "general.architecture": "lfm2",
+            "lfm2.block_count": 16,
+            "lfm2.attention.head_count": 32,
+            # Hybrid models list one value per layer (0 where a layer has no attention).
+            "lfm2.attention.head_count_kv": head_count_kv,
+            "lfm2.embedding_length": "2048",
+        },
+    )
+
+    assert metadata["layer_count"] == 16
+    assert metadata["head_count"] == 32
+    assert metadata["head_count_kv"] is None
+    assert metadata["embedding_length"] is None
+
+
+def test_without_an_architecture_there_is_no_metadata(client: TestClient, ollama: respx.MockRouter) -> None:
+    metadata = show_metadata(client, ollama, {"qwen3.block_count": 36, "qwen3.attention.head_count": 32})
+
+    assert set(metadata.values()) == {None}
 
 
 def test_show_of_an_unknown_model_is_a_404(client: TestClient, ollama: respx.MockRouter) -> None:
@@ -340,16 +562,61 @@ def test_tune_uses_the_json_create_api(client: TestClient, ollama: respx.MockRou
     assert "modelfile" not in payload
 
 
-def test_tune_can_overwrite_the_original_and_skips_blank_fields(client: TestClient, ollama: respx.MockRouter) -> None:
+def test_tune_can_overwrite_the_original(client: TestClient, ollama: respx.MockRouter) -> None:
     route = ollama.post("/api/create").respond(json={"status": "success"})
 
     response = client.post(
-        "/api/models/tune",
-        json={"model": "qwen3:8b", "name": "qwen3:8b", "parameters": {"num_gpu": -1}, "system": "   "},
+        "/api/models/tune", json={"model": "qwen3:8b", "name": "qwen3:8b", "parameters": {"num_gpu": -1}}
     )
 
     assert response.status_code == 200
     assert sent_json(route) == {"model": "qwen3:8b", "from": "qwen3:8b", "parameters": {"num_gpu": -1}, "stream": False}
+
+
+@pytest.mark.parametrize(
+    ("system", "sent"),
+    [
+        # Left out or null: the variant keeps the model's own system prompt.
+        (None, None),
+        ("Answer briefly.", "Answer briefly."),
+        # Emptied: Ollama ignores "", so a blank prompt replaces the inherited one.
+        ("", " "),
+        ("  \n ", " "),
+    ],
+)
+def test_tune_keeps_replaces_or_removes_the_system_prompt(
+    client: TestClient, ollama: respx.MockRouter, system: str | None, sent: str | None
+) -> None:
+    route = ollama.post("/api/create").respond(json={"status": "success"})
+    body: dict[str, Any] = {"model": "qwen3:8b", "name": "qwen3:8b-plain"}
+    if system is not None:
+        body["system"] = system
+
+    assert client.post("/api/models/tune", json=body).status_code == 200
+
+    payload = sent_json(route)
+    assert payload.get("system") == sent
+    assert ("system" in payload) is (sent is not None)
+
+
+def test_tune_sends_min_p(client: TestClient, ollama: respx.MockRouter) -> None:
+    route = ollama.post("/api/create").respond(json={"status": "success"})
+
+    response = client.post(
+        "/api/models/tune",
+        json={"model": "qwen3:8b", "name": "qwen3:8b-minp", "parameters": {"min_p": 0.05, "temperature": 1.0}},
+    )
+
+    assert response.status_code == 200
+    assert sent_json(route)["parameters"] == {"min_p": 0.05, "temperature": 1.0}
+
+
+def test_show_treats_a_blank_system_prompt_as_none(client: TestClient, ollama: respx.MockRouter) -> None:
+    ollama.post("/api/show").respond(json={"parameters": "", "system": " ", "details": {}})
+
+    body = client.post("/api/models/show", json={"model": "qwen3:8b-plain"}).json()
+
+    assert body["system"] is None
 
 
 @pytest.mark.parametrize(
@@ -358,6 +625,8 @@ def test_tune_can_overwrite_the_original_and_skips_blank_fields(client: TestClie
         {"model": "a:1", "name": "b:1", "parameters": {"top_p": 1.5}},
         {"model": "a:1", "name": "b:1", "parameters": {"temperature": -0.1}},
         {"model": "a:1", "name": "b:1", "parameters": {"num_ctx": 0}},
+        {"model": "a:1", "name": "b:1", "parameters": {"min_p": 1.5}},
+        {"model": "a:1", "name": "b:1", "parameters": {"min_p": -0.01}},
         {"model": "a:1", "name": "b:1", "parameters": {"mirostat": 2}},
         {"model": "a:1", "name": "has space"},
         {"model": "a:1", "name": ""},
@@ -413,6 +682,73 @@ def test_delete_of_an_unknown_model_is_a_404(client: TestClient, ollama: respx.M
 
     assert response.status_code == 404
     assert response.json() == {"detail": "model 'nope' not found"}
+
+
+# --- POST /api/models/copy -------------------------------------------------
+
+
+def test_copy_asks_ollama_for_a_copy(client: TestClient, ollama: respx.MockRouter) -> None:
+    # Ollama answers a copy with an empty 200.
+    route = ollama.post("/api/copy").respond(200)
+
+    response = client.post("/api/models/copy", json={"source": " qwen3:8b ", "destination": "qwen3:8b-mine"})
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "copied", "model": "qwen3:8b-mine"}
+    assert sent_json(route) == {"source": "qwen3:8b", "destination": "qwen3:8b-mine"}
+
+
+@pytest.mark.parametrize(("source", "destination"), [("qwen3:8b", "qwen3:8b"), ("llama3", "LLAMA3:latest")])
+def test_a_copy_needs_another_name(
+    client: TestClient, ollama: respx.MockRouter, source: str, destination: str
+) -> None:
+    route = ollama.post("/api/copy")
+
+    response = client.post("/api/models/copy", json={"source": source, "destination": destination})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "copy_same_name"
+    assert response.json()["params"] == {"model": destination}
+    assert not route.called
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"source": "qwen3:8b"},
+        {"destination": "copy"},
+        {"source": "qwen3:8b", "destination": "has space"},
+        {"source": "qwen3:8b", "destination": ""},
+        {"source": "qwen3:8b", "destination": "copy", "force": True},
+    ],
+)
+def test_copy_rejects_invalid_requests(client: TestClient, ollama: respx.MockRouter, body: dict[str, Any]) -> None:
+    route = ollama.post("/api/copy")
+
+    assert client.post("/api/models/copy", json=body).status_code == 422
+    assert not route.called
+
+
+def test_copy_of_an_unknown_model_is_a_404(client: TestClient, ollama: respx.MockRouter) -> None:
+    ollama.post("/api/copy").respond(404, json={"error": "model 'nope' not found"})
+
+    response = client.post("/api/models/copy", json={"source": "nope", "destination": "nope-2"})
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "model 'nope' not found"}
+
+
+def test_copy_needs_a_json_content_type(client: TestClient, ollama: respx.MockRouter) -> None:
+    route = ollama.post("/api/copy")
+
+    response = client.post(
+        "/api/models/copy",
+        content=json.dumps({"source": "a:1", "destination": "b:1"}),
+        headers={"content-type": "text/plain"},
+    )
+
+    assert response.status_code == 422
+    assert not route.called
 
 
 # --- POST /api/models/pull -------------------------------------------------
@@ -558,7 +894,11 @@ def test_serves_the_built_ui_and_json_404s_for_the_api(make_client: Any, tmp_pat
     assert page.status_code == 200
     assert "<title>LlamaBarn</title>" in page.text
     assert missing.status_code == 404
-    assert missing.json() == {"detail": "Unknown API endpoint: /api/nope"}
+    assert missing.json() == {
+        "detail": "Unknown API endpoint: /api/nope",
+        "code": "unknown_endpoint",
+        "params": {"path": "/api/nope"},
+    }
 
 
 def test_without_a_built_ui_the_root_explains_why(client: TestClient) -> None:

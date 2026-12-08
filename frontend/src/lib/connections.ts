@@ -1,18 +1,22 @@
 // Saved Ollama servers: their colors, how to show them, and the same checks
 // the API makes (backend/app/connections.py), so the form can point at a
 // problem before sending anything. The API still has the last word.
+// Problems are codes, as the API sends them: the form says them in the
+// reader's language (problem.* in src/locales).
 
 import type { Connection, ConnectionInput } from './api'
+import type { FieldProblem } from './errors'
 
+/** Each color's name is `color.<id>` in the translations. */
 export const PALETTE = [
-  { id: 'orange', label: 'Orange', hex: '#f97316' },
-  { id: 'amber', label: 'Amber', hex: '#fbbf24' },
-  { id: 'lime', label: 'Lime', hex: '#a3e635' },
-  { id: 'teal', label: 'Teal', hex: '#2dd4bf' },
-  { id: 'sky', label: 'Sky', hex: '#38bdf8' },
-  { id: 'indigo', label: 'Indigo', hex: '#818cf8' },
-  { id: 'violet', label: 'Violet', hex: '#a78bfa' },
-  { id: 'pink', label: 'Pink', hex: '#f472b6' },
+  { id: 'orange', hex: '#f97316' },
+  { id: 'amber', hex: '#fbbf24' },
+  { id: 'lime', hex: '#a3e635' },
+  { id: 'teal', hex: '#2dd4bf' },
+  { id: 'sky', hex: '#38bdf8' },
+  { id: 'indigo', hex: '#818cf8' },
+  { id: 'violet', hex: '#a78bfa' },
+  { id: 'pink', hex: '#f472b6' },
 ] as const
 
 export type ColorId = (typeof PALETTE)[number]['id']
@@ -40,6 +44,21 @@ export function shortHost(url: string): string {
   } catch {
     return url
   }
+}
+
+/** A value that can't be used, and why. */
+export class ProblemError extends Error {
+  readonly problem: FieldProblem
+
+  constructor(code: string, params?: Record<string, string | number>) {
+    super(code)
+    this.name = 'ProblemError'
+    this.problem = params ? { code, params } : { code }
+  }
+}
+
+function problem(code: string, params?: Record<string, string | number>): FieldProblem {
+  return params ? { code, params } : { code }
 }
 
 export const NAME_MAX = 40
@@ -70,28 +89,26 @@ function badPort(port: string | null): boolean {
 
 /**
  * `http://host[:port][/path]` with a lowercase scheme and host, no default
- * port and no trailing slash. Throws an Error whose message is for people.
+ * port and no trailing slash. Throws a ProblemError with the problem's code.
  */
 export function normalizeUrl(raw: string): string {
   const value = raw.trim()
-  if (!value) throw new Error('Enter the URL of the Ollama server.')
-  if (/\s/.test(value)) throw new Error('A URL can’t contain spaces.')
-  if (value.length > URL_MAX) throw new Error('That URL is too long.')
+  if (!value) throw new ProblemError('url_required')
+  if (/\s/.test(value)) throw new ProblemError('url_spaces')
+  if (value.length > URL_MAX) throw new ProblemError('url_too_long')
   const separator = value.indexOf('://')
-  if (separator === -1) throw new Error('Start the URL with http:// or https://, e.g. http://192.168.1.50:11434.')
+  if (separator === -1) throw new ProblemError('url_no_scheme')
   const scheme = value.slice(0, separator).toLowerCase()
-  if (scheme !== 'http' && scheme !== 'https') throw new Error('Only http:// and https:// URLs are supported.')
+  if (scheme !== 'http' && scheme !== 'https') throw new ProblemError('url_bad_scheme')
   const { host, port } = authority(value.slice(separator + 3))
-  if (!host || host === '[]') throw new Error('Add the server’s address, e.g. http://192.168.1.50:11434.')
-  if (badPort(port)) throw new Error('The port must be a number from 1 to 65535.')
-  if (value.includes('?') || value.includes('#')) {
-    throw new Error('Remove the ?… or #… part: LlamaBarn needs the server’s base URL.')
-  }
+  if (!host || host === '[]') throw new ProblemError('url_no_host')
+  if (badPort(port)) throw new ProblemError('url_bad_port')
+  if (value.includes('?') || value.includes('#')) throw new ProblemError('url_query')
   let parsed: URL
   try {
     parsed = new URL(value)
   } catch {
-    throw new Error('That doesn’t look like a valid URL.')
+    throw new ProblemError('url_invalid')
   }
   const credentials = parsed.username ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ''}@` : ''
   const path = parsed.pathname.replace(/\/+$/, '')
@@ -108,51 +125,51 @@ export function serverKey(url: string): string {
   }
 }
 
-export function checkName(raw: string): string | null {
+export function checkName(raw: string): FieldProblem | null {
   const value = cleanName(raw)
-  if (!value) return 'Give the server a name.'
-  if (value.length > NAME_MAX) return `Keep the name to ${NAME_MAX} characters or fewer.`
-  if (/[\p{C}\p{Zl}\p{Zp}]/u.test(value)) return 'Use only visible characters in the name.'
+  if (!value) return problem('name_required')
+  if (value.length > NAME_MAX) return problem('name_too_long', { max: NAME_MAX })
+  if (/[\p{C}\p{Zl}\p{Zp}]/u.test(value)) return problem('name_invisible')
   return null
 }
 
-export function checkUrl(raw: string): string | null {
+export function checkUrl(raw: string): FieldProblem | null {
   try {
     normalizeUrl(raw)
     return null
   } catch (error) {
-    return (error as Error).message
+    return error instanceof ProblemError ? error.problem : problem('url_invalid')
   }
 }
 
-export function checkChatUrl(raw: string): string | null {
+export function checkChatUrl(raw: string): FieldProblem | null {
   const value = raw.trim()
   if (!value) return null
-  if (/\s/.test(value)) return 'A URL can’t contain spaces.'
-  if (value.length > URL_MAX) return 'That URL is too long.'
+  if (/\s/.test(value)) return problem('url_spaces')
+  if (value.length > URL_MAX) return problem('url_too_long')
   const separator = value.indexOf('://')
   const scheme = separator === -1 ? '' : value.slice(0, separator).toLowerCase()
-  if (scheme !== 'http' && scheme !== 'https') return 'Start the chat URL with http:// or https://.'
+  if (scheme !== 'http' && scheme !== 'https') return problem('chat_url_no_scheme')
   const { host, port } = authority(value.slice(separator + 3))
-  if (!host) return 'Add the chat app’s address, e.g. http://192.168.1.50:3000/?models={model}.'
-  if (badPort(port)) return 'The port must be a number from 1 to 65535.'
+  if (!host) return problem('chat_url_no_host')
+  if (badPort(port)) return problem('url_bad_port')
   return null
 }
 
-export function checkMac(raw: string): string | null {
+export function checkMac(raw: string): FieldProblem | null {
   const value = raw.trim()
   if (!value || MAC.test(value)) return null
-  return 'Use six pairs of hex digits, like AA:BB:CC:DD:EE:FF or AA-BB-CC-DD-EE-FF.'
+  return problem('mac_invalid')
 }
 
-export function checkBroadcast(raw: string): string | null {
+export function checkBroadcast(raw: string): FieldProblem | null {
   const value = raw.trim()
   if (!value || IPV4.test(value)) return null
-  return 'Enter an IPv4 address, such as 192.168.1.255.'
+  return problem('broadcast_invalid')
 }
 
 export type Field = keyof ConnectionInput
-export type FieldErrors = Partial<Record<Field, string>>
+export type FieldErrors = Partial<Record<Field, FieldProblem>>
 /** The order of the fields in the form, to find the first one with a problem. */
 export const FIELDS: Field[] = ['name', 'url', 'color', 'chat_url', 'mac_address', 'wol_broadcast']
 
@@ -178,10 +195,10 @@ export function findDuplicates(values: ConnectionValues, saved: Connection[], ex
   for (const other of saved) {
     if (other.id === exclude) continue
     if (!errors.url && url !== null && serverKey(other.url) === url) {
-      errors.url = `This server is already added as “${other.name}”.`
+      errors.url = problem('url_duplicate', { name: other.name })
     }
     if (!errors.name && name && other.name.toLowerCase() === name) {
-      errors.name = `There’s already a server named “${other.name}”.`
+      errors.name = problem('name_duplicate', { name: other.name })
     }
   }
   return errors
@@ -190,8 +207,8 @@ export function findDuplicates(values: ConnectionValues, saved: Connection[], ex
 /** Every problem in the form, field by field. */
 export function validateConnection(values: ConnectionValues, saved: Connection[], exclude?: string): FieldErrors {
   const errors: FieldErrors = {}
-  const set = (field: Field, message: string | null) => {
-    if (message) errors[field] = message
+  const set = (field: Field, found: FieldProblem | null) => {
+    if (found) errors[field] = found
   }
   set('name', checkName(values.name))
   set('url', checkUrl(values.url))

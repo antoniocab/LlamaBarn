@@ -1,17 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, api, type Connection, type Health, type NodeStatus } from '../lib/api'
+import { errorText } from '../lib/errors'
+import { useExpertMode } from '../lib/expertMode'
+import { useI18n } from '../lib/i18n'
 import { usePolling } from '../lib/usePolling'
 import { usePull } from '../lib/usePull'
 import { useWake } from '../lib/useWake'
+import { CommandPalette, isPaletteShortcut, paletteShortcut, type PaletteAction } from './CommandPalette'
+import { ConnectionImport, type ConnectionImportHandle } from './ConnectionImport'
 import { ConnectionModal } from './ConnectionModal'
+import { FleetView, type FleetViewHandle } from './FleetView'
 import { Header } from './Header'
-import { NodeView, type NodeViewHandle } from './NodeView'
+import { NodeView, type NodeViewHandle, type TunerRequest } from './NodeView'
 import { PullModelModal } from './PullModelModal'
 import { useToast } from './Toasts'
 
 /** Every server is checked this often, each with a short timeout on the API side. */
 const STATUS_POLL_MS = 5000
 const ACTIVE_KEY = 'llamabarn:connection'
+/** "fleet" while the overview of every server shows. */
+const VIEW_KEY = 'llamabarn:view'
+
+type View = 'server' | 'fleet'
+
+function storedView(): View {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'fleet' ? 'fleet' : 'server'
+  } catch {
+    return 'server'
+  }
+}
+
+function storeView(view: View): void {
+  try {
+    localStorage.setItem(VIEW_KEY, view)
+  } catch {
+    // Storage turned off: the view of one server shows next time.
+  }
+}
 
 function storedActive(): string | null {
   try {
@@ -42,20 +68,38 @@ interface DashboardProps {
 
 export function Dashboard({ health, connections, focusOnStart = false, onConnectionsChange, onReload }: DashboardProps) {
   const notify = useToast()
+  const { t, setLocale } = useI18n()
+  const { setExpert } = useExpertMode()
   const main = useRef<HTMLElement>(null)
   useEffect(() => {
     if (focusOnStart) main.current?.focus()
   }, [focusOnStart])
   const [chosenId, setChosenId] = useState<string | null>(storedActive)
   const active = connections.find((connection) => connection.id === chosenId) ?? connections[0]
+  const [view, setView] = useState<View>(storedView)
+  const fleet = view === 'fleet'
 
   useEffect(() => storeActive(active.id), [active.id])
+  useEffect(() => storeView(view), [view])
   useEffect(() => {
-    document.title = `${active.name} – LlamaBarn`
+    document.title = fleet ? t('title.fleet') : t('title.server', { server: active.name })
     return () => {
       document.title = 'LlamaBarn'
     }
-  }, [active.name])
+  }, [fleet, active.name, t])
+
+  // The button that showed a server goes with the view it was on: focus moves to the new content.
+  const focusMain = useRef(false)
+  useEffect(() => {
+    if (!focusMain.current) return
+    focusMain.current = false
+    main.current?.focus()
+  })
+  const showServer = (id: string, moveFocus = false) => {
+    setChosenId(id)
+    setView('server')
+    focusMain.current = moveFocus
+  }
 
   const [statuses, setStatuses] = useState<Readonly<Record<string, NodeStatus>>>({})
   const [serverReachable, setServerReachable] = useState(true)
@@ -97,8 +141,9 @@ export function Dashboard({ health, connections, focusOnStart = false, onConnect
 
   const { waking, wake, stop: stopWaking, finish: finishWaking } = useWake({
     check: refreshStatus,
-    onOnline: (connection) => notify('success', `${connection.name} is online`),
-    onFailed: (connection, message) => notify('error', `Couldn’t wake ${connection.name}: ${message}`),
+    onOnline: (connection) => notify('success', t('toast.online', { server: connection.name })),
+    onFailed: (connection, error) =>
+      notify('error', t('toast.wake_failed', { server: connection.name, error: errorText(error, t) })),
   })
 
   // A server that answers the regular check while it is being woken up.
@@ -109,11 +154,12 @@ export function Dashboard({ health, connections, focusOnStart = false, onConnect
   }, [connections, statuses, waking, finishWaking])
 
   const node = useRef<NodeViewHandle>(null)
+  const overview = useRef<FleetViewHandle>(null)
   const [refreshing, setRefreshing] = useState(false)
   const refresh = async () => {
     setRefreshing(true)
     try {
-      await Promise.all([loadStatuses(), node.current?.refresh()])
+      await Promise.all([loadStatuses(), node.current?.refresh(), overview.current?.refresh()])
     } finally {
       setRefreshing(false)
     }
@@ -130,10 +176,13 @@ export function Dashboard({ health, connections, focusOnStart = false, onConnect
   const { state: pull, start: startPull, cancel: cancelPull, reset: resetPull } = usePull({
     onSuccess: (model, target) => {
       node.current?.pulled(target.id, model)
-      if (!pullOpenNow.current) notify('success', `Pulled ${model} to ${target.name}`)
+      void overview.current?.refresh()
+      if (!pullOpenNow.current) notify('success', t('toast.pulled', { model, server: target.name }))
     },
-    onError: (model, message, target) => {
-      if (!pullOpenNow.current) notify('error', `Couldn’t pull ${model} to ${target.name}: ${message}`)
+    onError: (model, error, target) => {
+      if (!pullOpenNow.current) {
+        notify('error', t('toast.pull_failed', { model, server: target.name, error: errorText(error, t) }))
+      }
     },
   })
 
@@ -157,10 +206,10 @@ export function Dashboard({ health, connections, focusOnStart = false, onConnect
     if (added) {
       onConnectionsChange([...connections, connection])
       setChosenId(connection.id)
-      notify('success', `Added ${connection.name}`)
+      notify('success', t('toast.added', { server: connection.name }))
     } else {
       onConnectionsChange(connections.map((other) => (other.id === connection.id ? connection : other)))
-      notify('success', `Saved ${connection.name}`)
+      notify('success', t('toast.saved', { server: connection.name }))
     }
     void refreshStatus(connection.id)
   }
@@ -168,14 +217,86 @@ export function Dashboard({ health, connections, focusOnStart = false, onConnect
   const removed = (connection: Connection) => {
     setEditorOpen(false)
     stopWaking(connection.id)
+    // A download to a server LlamaBarn forgets would finish out of sight.
+    if (pull.phase === 'running' && pull.connection.id === connection.id) cancelPull()
     setStatuses((all) => {
       const next = { ...all }
       delete next[connection.id]
       return next
     })
-    notify('success', `Removed ${connection.name}`)
+    notify('success', t('toast.removed', { server: connection.name }))
     // With none left, the welcome screen takes over.
     onConnectionsChange(connections.filter((other) => other.id !== connection.id))
+  }
+
+  // --- import and export ----------------------------------------------------------
+
+  const importer = useRef<ConnectionImportHandle>(null)
+
+  // --- command palette ------------------------------------------------------------
+
+  const [shortcut] = useState(paletteShortcut)
+  const [palette, setPalette] = useState({ open: false, session: 0 })
+  // Run once the palette has closed, so that a dialog it opens keeps the focus.
+  const paletteAction = useRef<PaletteAction | null>(null)
+  const [tunerRequest, setTunerRequest] = useState<TunerRequest | null>(null)
+
+  const openPalette = useCallback(() => setPalette((current) => ({ open: true, session: current.session + 1 })), [])
+  const hidePalette = useCallback(() => setPalette((current) => ({ ...current, open: false })), [])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isPaletteShortcut(event, shortcut.apple)) return
+      if (document.querySelector('dialog.palette[open]')) {
+        event.preventDefault()
+        hidePalette()
+        return
+      }
+      // Over another dialog the palette would hide it: the keys are left to the browser.
+      if (document.querySelector('dialog[open]')) return
+      event.preventDefault()
+      openPalette()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [shortcut, openPalette, hidePalette])
+
+  const runPaletteAction = (action: PaletteAction) => {
+    switch (action.kind) {
+      case 'server':
+        showServer(action.id, true)
+        break
+      case 'fleet':
+        setView('fleet')
+        focusMain.current = true
+        break
+      case 'pull':
+        openPull()
+        break
+      case 'add':
+        openEditor(null)
+        break
+      case 'refresh':
+        void refresh()
+        break
+      case 'expert':
+        setExpert(action.on)
+        break
+      case 'language':
+        setLocale(action.locale)
+        break
+      case 'model':
+        setView('server')
+        setTunerRequest({ connectionId: active.id, model: action.name })
+        break
+    }
+  }
+
+  const closePalette = () => {
+    hidePalette()
+    const action = paletteAction.current
+    paletteAction.current = null
+    if (action) runPaletteAction(action)
   }
 
   const activeStatus = statuses[active.id]
@@ -185,52 +306,70 @@ export function Dashboard({ health, connections, focusOnStart = false, onConnect
       <Header
         connections={connections}
         active={active}
+        fleet={fleet}
         statuses={statuses}
         waking={waking}
-        onSelect={setChosenId}
+        onSelect={(id) => showServer(id)}
+        onFleet={() => setView('fleet')}
         onAdd={() => openEditor(null)}
         onEdit={openEditor}
         onWake={(connection) => void wake(connection)}
+        onImport={() => importer.current?.choose()}
         refreshing={refreshing}
         onRefresh={refresh}
         pull={pull}
         showPull={!pullOpen}
         onShowPull={() => setPullOpen(true)}
+        shortcut={shortcut}
+        onPalette={openPalette}
       />
 
       <main ref={main} tabIndex={-1} className="mx-auto max-w-7xl px-4 pb-16 focus:outline-none sm:px-6">
         {!serverReachable && (
           <p role="alert" className="mt-6 rounded-xl border border-alarm/40 bg-alarm/10 px-4 py-3 text-[#ffc2c8]">
-            Lost contact with the LlamaBarn server. Trying again every few seconds…
+            {t('dashboard.lost_contact')}
           </p>
         )}
-        <NodeView
-          // A new server, or a new address for it, starts from a clean slate.
-          key={`${active.id} ${active.url}`}
-          ref={node}
-          connection={active}
-          status={activeStatus}
-          wake={waking[active.id]}
-          onPull={openPull}
-          onWake={() => void wake(active)}
-          onStopWaking={() => stopWaking(active.id)}
-          onRecheck={async () => {
-            await refreshStatus(active.id)
-          }}
-          onUnreachable={() => void refreshStatus(active.id)}
-          onEdit={() => openEditor(active)}
-        />
+        {fleet ? (
+          <FleetView
+            ref={overview}
+            connections={connections}
+            statuses={statuses}
+            waking={waking}
+            onOpen={(id) => showServer(id, true)}
+            onRetry={refreshStatus}
+            onWake={(connection) => void wake(connection)}
+            onStopWaking={stopWaking}
+          />
+        ) : (
+          <NodeView
+            // A new server, or a new address for it, starts from a clean slate.
+            key={`${active.id} ${active.url}`}
+            ref={node}
+            connection={active}
+            status={activeStatus}
+            wake={waking[active.id]}
+            onPull={openPull}
+            onWake={() => void wake(active)}
+            onStopWaking={() => stopWaking(active.id)}
+            onRecheck={async () => {
+              await refreshStatus(active.id)
+            }}
+            onUnreachable={() => void refreshStatus(active.id)}
+            onEdit={() => openEditor(active)}
+            tunerRequest={tunerRequest}
+            onTunerRequestDone={() => setTunerRequest(null)}
+          />
+        )}
       </main>
 
       <footer className="mx-auto flex max-w-7xl flex-wrap gap-x-5 gap-y-1 px-4 pb-8 text-xs text-hay-dim sm:px-6">
-        <span>LlamaBarn {health.app_version}</span>
-        {activeStatus?.online && activeStatus.version && (
-          <span>
-            Ollama {activeStatus.version} on {active.name}
-          </span>
+        <span>{t('footer.version', { version: health.app_version })}</span>
+        {!fleet && activeStatus?.online && activeStatus.version && (
+          <span>{t('footer.ollama', { version: activeStatus.version, server: active.name })}</span>
         )}
         <a href="/api/docs" className="underline decoration-rail-strong underline-offset-4 hover:text-hay">
-          API reference
+          {t('footer.api')}
         </a>
       </footer>
 
@@ -253,6 +392,29 @@ export function Dashboard({ health, connections, focusOnStart = false, onConnect
         onClose={() => setEditorOpen(false)}
         onSaved={saved}
         onRemoved={removed}
+      />
+
+      <CommandPalette
+        open={palette.open}
+        session={palette.session}
+        connections={connections}
+        active={active}
+        fleet={fleet}
+        statuses={statuses}
+        waking={waking}
+        onChoose={(action) => {
+          paletteAction.current = action
+          hidePalette()
+        }}
+        onClose={closePalette}
+      />
+
+      <ConnectionImport
+        ref={importer}
+        onImported={(result) => {
+          onConnectionsChange(result.connections)
+          void loadStatuses()
+        }}
       />
     </>
   )

@@ -13,15 +13,17 @@ import json
 import logging
 import os
 import shutil
-import tempfile
 import threading
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
+from .errors import FieldError, InvalidFields
+from .storage import StoreError, write_json_atomically
 from .wol import MAC_PATTERN
 
 logger = logging.getLogger("llamabarn")
@@ -60,12 +62,8 @@ class ConnectionInput(BaseModel):
     wol_broadcast: str | None = None
 
 
-class InvalidConnection(Exception):
-    """Some fields are wrong; `errors` maps each to a message for people."""
-
-    def __init__(self, errors: dict[str, str]) -> None:
-        super().__init__(" ".join(errors.values()))
-        self.errors = errors
+class InvalidConnection(InvalidFields):
+    """Some fields of a connection are wrong."""
 
 
 class DuplicateConnection(InvalidConnection):
@@ -75,10 +73,7 @@ class DuplicateConnection(InvalidConnection):
 class ConnectionNotFound(Exception):
     def __init__(self, connection_id: str) -> None:
         super().__init__(f"There is no connection with id {connection_id}.")
-
-
-class StoreError(Exception):
-    """connections.json could not be written."""
+        self.connection_id = connection_id
 
 
 # --- normalization ----------------------------------------------------------
@@ -88,7 +83,7 @@ def _split(value: str) -> Any:
     try:
         return urlsplit(value)
     except ValueError:
-        raise ValueError("That doesn't look like a valid URL.") from None
+        raise FieldError("url_invalid", "That doesn't look like a valid URL.") from None
 
 
 def _check_port(parts: Any) -> int | None:
@@ -97,35 +92,35 @@ def _check_port(parts: Any) -> int | None:
     except ValueError:
         port = 0
     if port == 0:
-        raise ValueError("The port must be a number from 1 to 65535.")
+        raise FieldError("url_bad_port", "The port must be a number from 1 to 65535.")
     return port
 
 
 def normalize_url(raw: str) -> str:
     """`scheme://host[:port][/path]`: lowercase scheme and host, no default port, no trailing slash.
 
-    Credentials (`user:password@`) are kept as typed. Raises ValueError with a
+    Credentials (`user:password@`) are kept as typed. Raises FieldError with a
     message meant for people.
     """
     value = raw.strip()
     if not value:
-        raise ValueError("Enter the URL of the Ollama server.")
+        raise FieldError("url_required", "Enter the URL of the Ollama server.")
     if any(character.isspace() for character in value):
-        raise ValueError("A URL can't contain spaces.")
+        raise FieldError("url_spaces", "A URL can't contain spaces.")
     if len(value) > URL_MAX:
-        raise ValueError("That URL is too long.")
+        raise FieldError("url_too_long", "That URL is too long.")
     if "://" not in value:
-        raise ValueError("Start the URL with http:// or https://, e.g. http://192.168.1.50:11434.")
+        raise FieldError("url_no_scheme", "Start the URL with http:// or https://, e.g. http://192.168.1.50:11434.")
     parts = _split(value)
     scheme = parts.scheme.lower()
     if scheme not in DEFAULT_PORTS:
-        raise ValueError("Only http:// and https:// URLs are supported.")
+        raise FieldError("url_bad_scheme", "Only http:// and https:// URLs are supported.")
     host = parts.hostname
     if not host:
-        raise ValueError("Add the server's address, e.g. http://192.168.1.50:11434.")
+        raise FieldError("url_no_host", "Add the server's address, e.g. http://192.168.1.50:11434.")
     port = _check_port(parts)
     if parts.query or parts.fragment or "?" in value or "#" in value:
-        raise ValueError("Remove the ?… or #… part: LlamaBarn needs the server's base URL.")
+        raise FieldError("url_query", "Remove the ?… or #… part: LlamaBarn needs the server's base URL.")
     netloc = f"[{host}]" if ":" in host else host
     if port is not None and port != DEFAULT_PORTS[scheme]:
         netloc = f"{netloc}:{port}"
@@ -161,11 +156,11 @@ def host_port(url: str) -> str:
 def normalize_name(raw: str | None) -> str:
     value = " ".join((raw or "").split())
     if not value:
-        raise ValueError("Give the server a name.")
+        raise FieldError("name_required", "Give the server a name.")
     if len(value) > NAME_MAX:
-        raise ValueError(f"Keep the name to {NAME_MAX} characters or fewer.")
+        raise FieldError("name_too_long", f"Keep the name to {NAME_MAX} characters or fewer.", max=NAME_MAX)
     if not value.isprintable():
-        raise ValueError("Use only visible characters in the name.")
+        raise FieldError("name_invisible", "Use only visible characters in the name.")
     return value
 
 
@@ -174,7 +169,8 @@ def normalize_color(raw: str | None) -> str | None:
     if not value:
         return None
     if value not in PALETTE:
-        raise ValueError(f"Pick one of these colors: {', '.join(PALETTE)}.")
+        colors = ", ".join(PALETTE)
+        raise FieldError("color_invalid", f"Pick one of these colors: {colors}.", colors=colors)
     return value
 
 
@@ -184,14 +180,14 @@ def normalize_chat_url(raw: str | None) -> str | None:
     if not value:
         return None
     if any(character.isspace() for character in value):
-        raise ValueError("A URL can't contain spaces.")
+        raise FieldError("url_spaces", "A URL can't contain spaces.")
     if len(value) > URL_MAX:
-        raise ValueError("That URL is too long.")
+        raise FieldError("url_too_long", "That URL is too long.")
     parts = _split(value)
     if "://" not in value or parts.scheme.lower() not in DEFAULT_PORTS:
-        raise ValueError("Start the chat URL with http:// or https://.")
+        raise FieldError("chat_url_no_scheme", "Start the chat URL with http:// or https://.")
     if not parts.hostname:
-        raise ValueError("Add the chat app's address, e.g. http://192.168.1.50:3000/?models={model}.")
+        raise FieldError("chat_url_no_host", "Add the chat app's address, e.g. http://192.168.1.50:3000/?models={model}.")
     _check_port(parts)
     return value
 
@@ -201,7 +197,7 @@ def normalize_mac(raw: str | None) -> str | None:
     if not value:
         return None
     if not MAC_PATTERN.fullmatch(value):
-        raise ValueError("Use six pairs of hex digits, like AA:BB:CC:DD:EE:FF or AA-BB-CC-DD-EE-FF.")
+        raise FieldError("mac_invalid", "Use six pairs of hex digits, like AA:BB:CC:DD:EE:FF or AA-BB-CC-DD-EE-FF.")
     return value.replace("-", ":").upper()
 
 
@@ -212,7 +208,7 @@ def normalize_broadcast(raw: str | None) -> str | None:
     try:
         return str(ipaddress.IPv4Address(value))
     except ValueError:
-        raise ValueError("Enter an IPv4 address, such as 192.168.1.255.") from None
+        raise FieldError("broadcast_invalid", "Enter an IPv4 address, such as 192.168.1.255.") from None
 
 
 _NORMALIZERS = {
@@ -228,35 +224,68 @@ _NORMALIZERS = {
 def clean_connection(data: ConnectionInput) -> dict[str, Any]:
     """Normalized fields, or InvalidConnection listing every field that is wrong."""
     values: dict[str, Any] = {}
-    errors: dict[str, str] = {}
+    problems: dict[str, FieldError] = {}
     for field in FIELDS:
         try:
             values[field] = _NORMALIZERS[field](getattr(data, field))
+        except FieldError as exc:
+            problems[field] = exc
         except ValueError as exc:
-            errors[field] = str(exc)
-    if errors:
-        raise InvalidConnection(errors)
+            problems[field] = FieldError("invalid", str(exc))
+    if problems:
+        raise InvalidConnection(problems)
     return values
 
 
-def find_duplicates(fields: dict[str, Any], saved: list[Connection], exclude: str | None = None) -> dict[str, str]:
-    """Errors for a URL or a name another connection already has (names ignore case)."""
-    errors: dict[str, str] = {}
+def find_duplicates(
+    fields: dict[str, Any], saved: list[Connection], exclude: str | None = None
+) -> dict[str, FieldError]:
+    """Problems for a URL or a name another connection already has (names ignore case)."""
+    problems: dict[str, FieldError] = {}
     server = redact_url(fields["url"])
     name = fields["name"].casefold()
     for other in saved:
         if other.id == exclude:
             continue
-        if "url" not in errors and redact_url(other.url) == server:
-            errors["url"] = f"This server is already added as “{other.name}”."
-        if "name" not in errors and other.name.casefold() == name:
-            errors["name"] = f"There's already a server named “{other.name}”."
-    return errors
+        if "url" not in problems and redact_url(other.url) == server:
+            problems["url"] = FieldError(
+                "url_duplicate", f"This server is already added as “{other.name}”.", name=other.name
+            )
+        if "name" not in problems and other.name.casefold() == name:
+            problems["name"] = FieldError(
+                "name_duplicate", f"There's already a server named “{other.name}”.", name=other.name
+            )
+    return problems
 
 
 def seed_name(url: str) -> str:
     host = urlsplit(url).hostname or ""
     return "Local Ollama" if host in LOCAL_HOSTS else host[:NAME_MAX] or "Ollama"
+
+
+@dataclass
+class SkippedEntry:
+    """An entry of an import file that was not added, and why."""
+
+    index: int
+    name: str | None
+    reason: str  # "invalid" or "duplicate"
+    problems: dict[str, FieldError] = field(default_factory=dict)
+
+
+@dataclass
+class ImportReport:
+    imported: list[Connection] = field(default_factory=list)
+    skipped: list[SkippedEntry] = field(default_factory=list)
+
+
+def _entry_name(entry: Any) -> str | None:
+    """The name an import entry gives itself, to tell people which one was skipped."""
+    name = entry.get("name") if isinstance(entry, dict) else None
+    if not isinstance(name, str):
+        return None
+    cleaned = " ".join(name.split())
+    return cleaned[: NAME_MAX * 2] or None
 
 
 # --- the file ---------------------------------------------------------------
@@ -345,7 +374,7 @@ class ConnectionStore:
             if any(redact_url(item.url) == redact_url(normalized) for item in self._items):
                 return None
             connection = Connection(
-                id=self._new_id(), name=seed_name(normalized), url=normalized, color=PALETTE[0], chat_url=chat
+                id=self._new_id(self._items), name=seed_name(normalized), url=normalized, color=PALETTE[0], chat_url=chat
             )
             self._items = [connection]
             try:
@@ -361,7 +390,7 @@ class ConnectionStore:
             duplicates = find_duplicates(fields, self._items)
             if duplicates:
                 raise DuplicateConnection(duplicates)
-            connection = Connection(id=self._new_id(), **fields)
+            connection = Connection(id=self._new_id(self._items), **fields)
             items = [*self._items, connection]
             self._write(items)
             self._items = items
@@ -381,6 +410,46 @@ class ConnectionStore:
             self._items = items
             return connection
 
+    def import_entries(self, entries: list[Any]) -> ImportReport:
+        """Add the connections of an export file. Each entry is checked like a new connection.
+
+        Entries that are not valid, or that repeat a saved server (or an earlier
+        entry), are skipped and reported; the rest are saved, with new ids, in one write.
+        """
+        with self._lock:
+            items = list(self._items)
+            report = ImportReport()
+            for index, entry in enumerate(entries):
+                name = _entry_name(entry)
+                if not isinstance(entry, dict):
+                    report.skipped.append(SkippedEntry(index, name, "invalid"))
+                    continue
+                try:
+                    data = ConnectionInput.model_validate({key: entry[key] for key in FIELDS if key in entry})
+                    fields = clean_connection(data)
+                except ValidationError as exc:
+                    problems = {
+                        str(error["loc"][0]): FieldError("invalid", "This value has the wrong type.")
+                        for error in exc.errors()
+                        if error.get("loc")
+                    }
+                    report.skipped.append(SkippedEntry(index, name, "invalid", problems))
+                    continue
+                except InvalidConnection as exc:
+                    report.skipped.append(SkippedEntry(index, name, "invalid", exc.problems))
+                    continue
+                duplicates = find_duplicates(fields, items)
+                if duplicates:
+                    report.skipped.append(SkippedEntry(index, name, "duplicate", duplicates))
+                    continue
+                connection = Connection(id=self._new_id(items), **fields)
+                items.append(connection)
+                report.imported.append(connection)
+            if report.imported:
+                self._write(items)
+                self._items = items
+            return report
+
     def delete(self, connection_id: str) -> Connection:
         with self._lock:
             connection = self.get(connection_id)
@@ -397,10 +466,11 @@ class ConnectionStore:
     def _backup_path(self) -> Path:
         return self.path.with_name(f"{self.path.name}.bak")
 
-    def _new_id(self) -> str:
+    @staticmethod
+    def _new_id(taken: list[Connection]) -> str:
         while True:
             candidate = str(uuid.uuid4())
-            if self.get(candidate) is None:
+            if all(item.id != candidate for item in taken):
                 return candidate
 
     def _from_file(self, entry: Any, taken: list[Connection]) -> tuple[Connection, bool]:
@@ -426,21 +496,4 @@ class ConnectionStore:
         logger.error("Cannot use %s: %s. Moved it to %s and started with no connections.", self.path, reason, self._backup_path)
 
     def _write(self, items: list[Connection]) -> None:
-        payload = {"connections": [item.model_dump() for item in items]}
-        text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            handle, temporary = tempfile.mkstemp(dir=self.path.parent, prefix=".connections-", suffix=".tmp")
-            try:
-                with os.fdopen(handle, "w", encoding="utf-8") as file:
-                    file.write(text)
-                    file.flush()
-                    os.fsync(file.fileno())
-                os.chmod(temporary, 0o644)
-                os.replace(temporary, self.path)
-            except BaseException:
-                with contextlib.suppress(OSError):
-                    os.unlink(temporary)
-                raise
-        except OSError as exc:
-            raise StoreError(f"Couldn't save {self.path}: {exc.strerror or exc}") from exc
+        write_json_atomically(self.path, {"connections": [item.model_dump() for item in items]})

@@ -3,14 +3,27 @@ import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import App from '../App'
 import { ToastProvider } from '../components/Toasts'
+import { ExpertModeProvider } from '../lib/expertMode'
+import { I18nProvider } from '../lib/i18n'
+
+interface AppOptions {
+  /** A language to start in; by default it is detected, as in the browser. */
+  locale?: string
+  /** Start in expert mode; by default the saved choice, else off. */
+  expert?: boolean
+}
 
 /** The whole app as main.tsx mounts it (without StrictMode, which runs every effect twice). */
-export function renderApp() {
+export function renderApp({ locale, expert }: AppOptions = {}) {
   const user = userEvent.setup()
   const view = render(
-    <ToastProvider>
-      <App />
-    </ToastProvider>,
+    <I18nProvider locale={locale}>
+      <ExpertModeProvider expert={expert}>
+        <ToastProvider>
+          <App />
+        </ToastProvider>
+      </ExpertModeProvider>
+    </I18nProvider>,
   )
   return { user, ...view }
 }

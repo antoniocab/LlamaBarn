@@ -24,9 +24,9 @@ COPY backend/app ./app
 # config.py looks for the UI in ../frontend/dist, relative to the backend.
 COPY --from=ui /app/frontend/dist /app/frontend/dist
 
-# The saved servers live in /data (mount it to keep them). The app starts as
-# root only to hand a freshly created /data mount to this user, then drops to it
-# before serving anything (app/runtime.py).
+# The saved servers, benchmarks and presets live in /data (mount it to keep
+# them). The app starts as root only to hand a freshly created /data mount to
+# this user, then drops to it before serving anything (app/runtime.py).
 RUN groupadd --system --gid 10001 llamabarn \
     && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin llamabarn \
     && mkdir /data \

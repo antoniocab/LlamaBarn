@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, isAbort, type Connection } from './api'
+import type { TextKey } from './i18n'
 
 /** The server a download goes to. It stays the same if another server is chosen meanwhile. */
 export type PullTarget = Pick<Connection, 'id' | 'name' | 'color'>
@@ -18,12 +19,13 @@ export type PullState =
       rate: number | null
     }
   | { phase: 'success'; model: string; connection: PullTarget }
-  | { phase: 'error'; model: string; connection: PullTarget; message: string }
+  /** `error` is what the API said: put it into words with errorText(). */
+  | { phase: 'error'; model: string; connection: PullTarget; error: unknown }
   | { phase: 'cancelled'; model: string; connection: PullTarget }
 
 interface PullCallbacks {
   onSuccess: (model: string, connection: PullTarget) => void
-  onError: (model: string, message: string, connection: PullTarget) => void
+  onError: (model: string, error: unknown, connection: PullTarget) => void
 }
 
 const RATE_WINDOW_MS = 3000
@@ -83,9 +85,8 @@ export function usePull(callbacks: PullCallbacks) {
       if (isAbort(error)) {
         setState({ phase: 'cancelled', model, connection })
       } else {
-        const message = error instanceof Error ? error.message : String(error)
-        setState({ phase: 'error', model, connection, message })
-        latest.current.onError(model, message, connection)
+        setState({ phase: 'error', model, connection, error })
+        latest.current.onError(model, error, connection)
       }
     } finally {
       if (controller.current === abort) controller.current = null
@@ -112,13 +113,13 @@ export function pullPercent(state: PullState): number | null {
   return Math.min(100, (state.completed / state.total) * 100)
 }
 
-/** Ollama's status lines, in words for people. */
-export function describePullStatus(status: string): string {
-  if (status === 'pulling manifest') return 'Reading the manifest'
-  if (status.startsWith('pulling ')) return 'Downloading'
-  if (status.startsWith('verifying')) return 'Verifying the download'
-  if (status === 'writing manifest') return 'Saving'
-  if (status.startsWith('removing')) return 'Cleaning up'
-  if (status === 'success') return 'Done'
-  return status.charAt(0).toUpperCase() + status.slice(1)
+/** Ollama's status lines, as a translation key, or as they are when there is none. */
+export function describePullStatus(status: string): { key: TextKey } | { text: string } {
+  if (status === 'pulling manifest') return { key: 'pull.status.manifest' }
+  if (status.startsWith('pulling ')) return { key: 'pull.status.downloading' }
+  if (status.startsWith('verifying')) return { key: 'pull.status.verifying' }
+  if (status === 'writing manifest') return { key: 'pull.status.saving' }
+  if (status.startsWith('removing')) return { key: 'pull.status.cleaning' }
+  if (status === 'success') return { key: 'pull.status.done' }
+  return { text: status.charAt(0).toUpperCase() + status.slice(1) }
 }

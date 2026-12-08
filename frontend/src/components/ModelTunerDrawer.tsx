@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import {
   api,
   type Connection,
@@ -7,27 +7,20 @@ import {
   type ParameterValue,
   type TuneParameters,
 } from '../lib/api'
-import { formatContext, formatNumber, MODEL_NAME, sameModel, suggestVariantName } from '../lib/format'
-import {
-  CONTEXT_HELP,
-  CONTEXT_STEPS,
-  GPU_HELP,
-  matchesPreset,
-  PRESETS,
-  SLIDERS,
-  SYSTEM_HELP,
-  type ParamHelp,
-  type ParamKey,
-  type ParamValues,
-  type SliderSpec,
-} from '../lib/presets'
+import { errorText } from '../lib/errors'
+import { useExpertMode } from '../lib/expertMode'
+import { MODEL_NAME, sameModel, suggestVariantName } from '../lib/format'
+import { useI18n } from '../lib/i18n'
+import { kvCacheBytes } from '../lib/memory'
+import { CONTEXT_STEPS, EDITED, SLIDERS, type ParamKey, type ParamValues, type SliderSpec } from '../lib/presets'
 import { AlertIcon, ChevronIcon, CloseIcon, ResetIcon } from './icons'
+import { LearnMore } from './LearnMore'
 import { Modal } from './Modal'
+import { ModelfileInspector } from './ModelfileInspector'
 import { ColorDot } from './NodeIdentity'
 import { NumberField } from './NumberField'
-import { buttonClass, errorMessage, inputClass } from './ui'
-
-const EDITED: ParamKey[] = ['num_ctx', 'temperature', 'top_p', 'top_k', 'repeat_penalty', 'num_gpu']
+import { TunerPresets } from './TunerPresets'
+import { buttonClass, inputClass } from './ui'
 
 export interface TunerTarget {
   model: LocalModel
@@ -42,11 +35,23 @@ interface ModelTunerDrawerProps {
   open: boolean
   /** Installed models, to warn before replacing one. */
   existing: LocalModel[]
+  /** Names of the models loaded in memory, which a replacement unloads. */
+  loaded?: ReadonlySet<string>
   onClose: () => void
   onSaved: (name: string) => void
 }
 
-export function ModelTunerDrawer({ connection, target, open, existing, onClose, onSaved }: ModelTunerDrawerProps) {
+const NONE: ReadonlySet<string> = new Set()
+
+export function ModelTunerDrawer({
+  connection,
+  target,
+  open,
+  existing,
+  loaded = NONE,
+  onClose,
+  onSaved,
+}: ModelTunerDrawerProps) {
   const titleId = useId()
   return (
     <Modal open={open} onClose={onClose} labelledBy={titleId} className="drawer">
@@ -57,6 +62,7 @@ export function ModelTunerDrawer({ connection, target, open, existing, onClose, 
           model={target.model}
           titleId={titleId}
           existing={existing}
+          loaded={loaded}
           onClose={onClose}
           onSaved={onSaved}
         />
@@ -77,23 +83,27 @@ interface TunerPanelProps {
   model: LocalModel
   titleId: string
   existing: LocalModel[]
+  loaded: ReadonlySet<string>
   onClose: () => void
   onSaved: (name: string) => void
 }
 
-function TunerPanel({ connection, model, titleId, existing, onClose, onSaved }: TunerPanelProps) {
+function TunerPanel({ connection, model, titleId, existing, loaded, onClose, onSaved }: TunerPanelProps) {
+  const { t, rich } = useI18n()
+  const { expert } = useExpertMode()
   const [details, setDetails] = useState<ModelDetails | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<unknown>(null)
   const [attempt, setAttempt] = useState(0)
   const [original, setOriginal] = useState<ParamValues>({})
   const [values, setValues] = useState<ParamValues>({})
   const [system, setSystem] = useState('')
   const [customName, setCustomName] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [saveError, setSaveError] = useState<string | null>(null)
+  const [saveError, setSaveError] = useState<unknown>(null)
   const formId = useId()
   const nameId = useId()
   const nameHelpId = useId()
+  const systemHelpId = useId()
 
   useEffect(() => {
     let current = true
@@ -111,7 +121,7 @@ function TunerPanel({ connection, model, titleId, existing, onClose, onSaved }: 
         setSystem(data.system ?? '')
       },
       (error: unknown) => {
-        if (current) setLoadError(errorMessage(error))
+        if (current) setLoadError(error)
       },
     )
     return () => {
@@ -123,19 +133,22 @@ function TunerPanel({ connection, model, titleId, existing, onClose, onSaved }: 
     values[key] !== original[key] ? 'changed' : original[key] === undefined ? 'default' : 'model'
   const setParam = (key: ParamKey, value: number | undefined) => setValues((all) => ({ ...all, [key]: value }))
   const resetParam = (key: ParamKey) => setValues((all) => ({ ...all, [key]: original[key] }))
+  const applyPreset = (preset: ParamValues, presetSystem: string | null) => {
+    setValues((all) => ({ ...all, ...preset }))
+    if (presetSystem !== null) setSystem(presetSystem)
+  }
 
   const name = customName ?? suggestVariantName(model.name, values.num_ctx)
   const trimmed = name.trim()
-  const nameProblem = !trimmed
-    ? 'Give the variant a name.'
-    : MODEL_NAME.test(trimmed)
-      ? null
-      : 'Use letters, digits and . _ - : / only, without spaces.'
+  const nameProblem = !trimmed ? t('tuner.name_required') : MODEL_NAME.test(trimmed) ? null : t('tuner.name_invalid')
   const replacesSelf = !nameProblem && sameModel(trimmed, model.name)
   const replacesOther = !nameProblem && !replacesSelf && existing.some((other) => sameModel(other.name, trimmed))
+  const replacesLoaded = (replacesSelf || replacesOther) && [...loaded].some((other) => sameModel(other, trimmed))
 
   const maxContext = details?.context_length ?? null
   const keptFromModel = details ? Object.keys(details.parameters).filter((key) => !EDITED.includes(key as ParamKey)) : []
+  const originalSystem = details?.system ?? ''
+  const systemChanged = system !== originalSystem
 
   const save = async (event: FormEvent) => {
     event.preventDefault()
@@ -152,11 +165,13 @@ function TunerPanel({ connection, model, titleId, existing, onClose, onSaved }: 
         model: model.name,
         name: trimmed,
         parameters,
-        ...(system.trim() ? { system } : {}),
+        // Untouched, the variant keeps the model's own prompt. Emptied, it has
+        // none: the empty string is how the API is told to remove it.
+        ...(systemChanged ? { system } : {}),
       })
       onSaved(trimmed)
     } catch (error) {
-      setSaveError(errorMessage(error))
+      setSaveError(error)
     } finally {
       setSaving(false)
     }
@@ -167,29 +182,44 @@ function TunerPanel({ connection, model, titleId, existing, onClose, onSaved }: 
       <header className="flex items-start gap-3 border-b border-rail px-5 py-4">
         <div className="min-w-0 flex-1">
           <h1 id={titleId}>
-            <span className="block text-sm font-medium text-hay">Configure</span>
+            <span className="block text-sm font-medium text-hay">{t('tuner.heading')}</span>
             <span className="mt-0.5 block font-mono text-base text-ink [overflow-wrap:anywhere]">{model.name}</span>
           </h1>
           <p className="mt-1.5 flex items-center gap-1.5 text-xs text-hay">
-            on <ColorDot color={connection.color} size={8} />
-            <span className="text-ink">{connection.name}</span>
+            {rich('tuner.on', {
+              server: (
+                <>
+                  <ColorDot color={connection.color} size={8} />
+                  <span className="text-ink">{connection.name}</span>
+                </>
+              ),
+            })}
           </p>
         </div>
-        <button type="button" className={`${buttonClass.icon} -mr-1.5`} onClick={onClose} aria-label="Close" data-autofocus>
+        <button
+          type="button"
+          className={`${buttonClass.icon} -mr-1.5`}
+          onClick={onClose}
+          aria-label={t('common.close')}
+          data-autofocus
+        >
           <CloseIcon />
         </button>
       </header>
 
       <form id={formId} onSubmit={save} className="flex-1 space-y-7 overflow-y-auto px-5 pt-5 pb-8">
-        {loadError ? (
+        {loadError !== null ? (
           <div role="alert" className="rounded-xl border border-alarm/40 bg-alarm/10 p-4 text-[#ffc2c8]">
-            <p>Couldn’t read this model’s settings: {loadError}</p>
-            <button type="button" className={`${buttonClass.secondary} mt-3`} onClick={() => {
+            <p>{t('tuner.load_error', { error: errorText(loadError, t) })}</p>
+            <button
+              type="button"
+              className={`${buttonClass.secondary} mt-3`}
+              onClick={() => {
                 setLoadError(null)
                 setAttempt((n) => n + 1)
               }}
             >
-              Try again
+              {t('common.try_again')}
             </button>
           </div>
         ) : !details ? (
@@ -202,42 +232,21 @@ function TunerPanel({ connection, model, titleId, existing, onClose, onSaved }: 
           <>
             <ModelFacts details={details} />
 
-            <fieldset>
-              <legend className="font-medium text-ink">Presets</legend>
-              <div className="mt-2 grid grid-cols-3 gap-2">
-                {PRESETS.map((preset) => {
-                  const active = matchesPreset(values, preset)
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setValues((all) => ({ ...all, ...preset.values }))}
-                      className={`flex flex-col justify-start rounded-lg border px-3 py-2.5 text-left transition-colors ${
-                        active
-                          ? 'border-ember bg-ember/10'
-                          : 'border-rail-strong bg-stall-raised hover:border-hay-dim'
-                      }`}
-                    >
-                      <span className={`block font-medium ${active ? 'text-ember' : 'text-ink'}`}>{preset.label}</span>
-                      <span className="mt-0.5 block text-xs leading-snug text-hay">{preset.description}</span>
-                    </button>
-                  )
-                })}
-              </div>
-            </fieldset>
+            <TunerPresets values={values} system={system} onApply={applyPreset} />
 
             <ContextField
               value={values.num_ctx}
               origin={origin('num_ctx')}
               allowEmpty={original.num_ctx === undefined}
               maxContext={maxContext}
+              details={details}
+              modelSize={model.size}
               onChange={(value) => setParam('num_ctx', value)}
               onReset={() => resetParam('num_ctx')}
             />
 
             <fieldset className="space-y-5">
-              <legend className="mb-3 font-medium text-ink">Sampling</legend>
+              <legend className="mb-3 font-medium text-ink">{t('tuner.sampling')}</legend>
               {SLIDERS.map((spec) => (
                 <SliderField
                   key={spec.key}
@@ -253,6 +262,7 @@ function TunerPanel({ connection, model, titleId, existing, onClose, onSaved }: 
 
             <GpuField
               value={values.num_gpu}
+              layerCount={details.layer_count}
               origin={origin('num_gpu')}
               // A variant keeps every parameter it is not sent, so going back to
               // automatic when the model sets a layer count needs an explicit -1.
@@ -263,42 +273,36 @@ function TunerPanel({ connection, model, titleId, existing, onClose, onSaved }: 
             <details open={Boolean(details.system)} className="group">
               <summary className="flex cursor-pointer list-none items-center gap-2 font-medium text-ink [&::-webkit-details-marker]:hidden">
                 <ChevronIcon size={14} className="text-hay transition-transform group-open:rotate-90" />
-                System prompt
-                {system !== (details.system ?? '') && <span className="text-xs font-normal text-ember">Changed</span>}
+                {t('tuner.system')}
+                {systemChanged && <span className="text-xs font-normal text-ember">{t('common.changed')}</span>}
               </summary>
               <textarea
-                aria-label="System prompt"
-                aria-describedby={`${formId}-system`}
+                aria-label={t('tuner.system')}
+                aria-describedby={expert ? undefined : systemHelpId}
                 value={system}
                 onChange={(event) => setSystem(event.target.value)}
                 rows={6}
-                placeholder="You are a senior engineer. Answer with working code."
+                placeholder={t('tuner.system_placeholder')}
                 className={`${inputClass} mt-3 w-full resize-y font-mono text-[0.8125rem] leading-relaxed`}
               />
-              <p id={`${formId}-system`} className="mt-1.5 text-xs text-hay">
-                {SYSTEM_HELP.text}
-              </p>
+              {!expert && (
+                <p id={systemHelpId} className="mt-1.5 text-xs text-hay">
+                  {t('help.system')}
+                </p>
+              )}
+              <LearnMore className="mt-2" text={t('learn.system')} topic={t('tuner.system')} />
             </details>
 
-            {keptFromModel.length > 0 && (
-              <p className="text-xs text-hay">
-                The variant also keeps the model’s{' '}
-                {keptFromModel.map((key, index) => (
-                  <span key={key}>
-                    {index > 0 && (index === keptFromModel.length - 1 ? ' and ' : ', ')}
-                    <span className="font-mono text-ink">{key}</span>
-                  </span>
-                ))}{' '}
-                settings.
-              </p>
-            )}
+            {keptFromModel.length > 0 && <KeptSettings keys={keptFromModel} />}
+
+            <ModelfileInspector details={details} />
           </>
         )}
       </form>
 
       <footer className="border-t border-rail bg-stall-raised/50 px-5 py-4">
         <label htmlFor={nameId} className="font-medium text-ink">
-          Save as
+          {t('tuner.save_as')}
         </label>
         <div className="mt-2 flex gap-2">
           <input
@@ -309,39 +313,38 @@ function TunerPanel({ connection, model, titleId, existing, onClose, onSaved }: 
             spellCheck={false}
             autoComplete="off"
             aria-invalid={Boolean(nameProblem) || undefined}
-            aria-describedby={nameHelpId}
+            aria-describedby={nameProblem || replacesSelf || replacesOther || !expert ? nameHelpId : undefined}
             className={`${inputClass} min-w-0 flex-1 font-mono text-[0.8125rem]`}
           />
           {customName !== null && (
             <button type="button" className={buttonClass.quiet} onClick={() => setCustomName(null)}>
-              Suggest
+              {t('tuner.suggest')}
             </button>
           )}
         </div>
         <div id={nameHelpId} className="mt-2 space-y-2 text-xs">
           {nameProblem ? (
             <p className="text-alarm">{nameProblem}</p>
-          ) : replacesSelf ? (
+          ) : replacesSelf || replacesOther ? (
             <Warning>
-              This replaces <span className="font-mono">{model.name}</span> itself with the new settings.
-            </Warning>
-          ) : replacesOther ? (
-            <Warning>
-              <span className="font-mono">{trimmed}</span> already exists. Saving replaces it.
+              {replacesSelf
+                ? rich('tuner.replaces_self', { model: <span className="font-mono">{model.name}</span> })
+                : rich('tuner.replaces_other', { model: <span className="font-mono">{trimmed}</span> })}
+              {replacesLoaded && ` ${t('tuner.replaces_loaded')}`}
             </Warning>
           ) : (
-            <p className="text-hay">Saved as a new model next to the original, which stays as it is.</p>
+            !expert && <p className="text-hay">{t('tuner.new_model')}</p>
           )}
         </div>
-        {saveError && (
+        {saveError !== null && (
           <p role="alert" className="mt-3 flex gap-2 rounded-lg border border-alarm/40 bg-alarm/10 p-3 text-sm text-[#ffc2c8]">
             <AlertIcon className="mt-0.5 shrink-0" />
-            {saveError}
+            {errorText(saveError, t)}
           </p>
         )}
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" className={buttonClass.secondary} onClick={onClose}>
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="submit"
@@ -349,11 +352,33 @@ function TunerPanel({ connection, model, titleId, existing, onClose, onSaved }: 
             className={buttonClass.primary}
             disabled={!details || Boolean(nameProblem) || saving}
           >
-            {saving ? 'Saving…' : replacesSelf || replacesOther ? 'Replace model' : 'Save variant'}
+            {saving ? t('common.saving') : replacesSelf || replacesOther ? t('tuner.replace') : t('tuner.save')}
           </button>
         </div>
       </footer>
     </>
+  )
+}
+
+/** The model's other settings, which the variant keeps as they are. */
+function KeptSettings({ keys }: { keys: string[] }) {
+  const { locale, rich } = useI18n()
+  // The words between the names ("and", "y"…) come from the language; the names stay in monospace.
+  const parts = new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).formatToParts(keys)
+  return (
+    <p className="text-xs text-hay">
+      {rich('tuner.kept', {
+        settings: parts.map((part, index) =>
+          part.type === 'element' ? (
+            <span key={index} className="font-mono text-ink">
+              {part.value}
+            </span>
+          ) : (
+            <Fragment key={index}>{part.value}</Fragment>
+          ),
+        ),
+      })}
+    </p>
   )
 }
 
@@ -367,11 +392,12 @@ function Warning({ children }: { children: ReactNode }) {
 }
 
 function ModelFacts({ details }: { details: ModelDetails }) {
+  const { t, format } = useI18n()
   const facts: [string, string][] = []
-  if (details.family) facts.push(['Family', details.family])
-  if (details.parameter_size) facts.push(['Parameters', details.parameter_size])
-  if (details.quantization_level) facts.push(['Quantization', details.quantization_level])
-  if (details.context_length) facts.push(['Trained context', formatContext(details.context_length)])
+  if (details.family) facts.push([t('fact.family'), details.family])
+  if (details.parameter_size) facts.push([t('fact.parameters'), details.parameter_size])
+  if (details.quantization_level) facts.push([t('fact.quantization'), details.quantization_level])
+  if (details.context_length) facts.push([t('fact.trained_context'), format.context(details.context_length)])
   return (
     <div className="space-y-3">
       <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg border border-rail p-3 text-sm">
@@ -383,7 +409,7 @@ function ModelFacts({ details }: { details: ModelDetails }) {
         ))}
       </dl>
       {details.capabilities.length > 0 && (
-        <ul className="flex flex-wrap gap-1.5" aria-label="Capabilities">
+        <ul className="flex flex-wrap gap-1.5" aria-label={t('tuner.capabilities')}>
           {details.capabilities.map((capability) => (
             <li key={capability} className="rounded-md bg-stall-raised px-2 py-0.5 text-xs text-hay">
               {capability}
@@ -396,15 +422,16 @@ function ModelFacts({ details }: { details: ModelDetails }) {
 }
 
 function OriginBadge({ origin, label, onReset }: { origin: Origin; label: string; onReset: () => void }) {
+  const { t } = useI18n()
   if (origin === 'changed') {
     return (
       <span className="flex items-center gap-1">
-        <span className="text-xs text-ember">Changed</span>
+        <span className="text-xs text-ember">{t('common.changed')}</span>
         <button
           type="button"
           onClick={onReset}
-          aria-label={`Reset ${label}`}
-          title="Reset"
+          aria-label={t('origin.reset_label', { setting: label })}
+          title={t('origin.reset')}
           className="grid size-6 place-items-center rounded-md text-hay hover:bg-stall-raised hover:text-ink"
         >
           <ResetIcon size={13} />
@@ -412,7 +439,7 @@ function OriginBadge({ origin, label, onReset }: { origin: Origin; label: string
       </span>
     )
   }
-  return <span className="text-xs text-hay-dim">{origin === 'model' ? 'Set by the model' : 'Ollama default'}</span>
+  return <span className="text-xs text-hay-dim">{t(origin === 'model' ? 'origin.model' : 'origin.default')}</span>
 }
 
 interface ContextFieldProps {
@@ -420,23 +447,44 @@ interface ContextFieldProps {
   origin: Origin
   allowEmpty: boolean
   maxContext: number | null
+  /** For the size of the KV cache: layers and attention heads. */
+  details: ModelDetails
+  /** The model's size on disk, in bytes. */
+  modelSize: number
   onChange: (value: number | undefined) => void
   onReset: () => void
 }
 
-function ContextField({ value, origin, allowEmpty, maxContext, onChange, onReset }: ContextFieldProps) {
+function ContextField({
+  value,
+  origin,
+  allowEmpty,
+  maxContext,
+  details,
+  modelSize,
+  onChange,
+  onReset,
+}: ContextFieldProps) {
+  const { t, format } = useI18n()
+  const { expert } = useExpertMode()
   const inputId = useId()
   const hintId = useId()
+  const estimateId = useId()
   const tooLong = value !== undefined && maxContext !== null && value > maxContext
+  const label = t('param.num_ctx')
+  // Only when the model's metadata tells its layers and attention heads.
+  const canEstimate = kvCacheBytes(details, 1) !== null
+  const kvBytes = value === undefined ? null : kvCacheBytes(details, value)
+  const describedBy = [expert && !tooLong ? null : hintId, kvBytes === null ? null : estimateId].filter(Boolean)
   return (
     <div>
       <div className="flex items-center gap-3">
         <label htmlFor={inputId} className="font-medium text-ink">
-          Context length
+          {label}
         </label>
-        <OriginBadge origin={origin} label="context length" onReset={onReset} />
+        <OriginBadge origin={origin} label={label} onReset={onReset} />
       </div>
-      <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Common context lengths">
+      <div className="mt-2 flex flex-wrap items-center gap-1.5" role="group" aria-label={t('tuner.common_contexts')}>
         {CONTEXT_STEPS.map((tokens) => (
           <button
             key={tokens}
@@ -451,7 +499,7 @@ function ContextField({ value, origin, allowEmpty, maxContext, onChange, onReset
                   : 'border-rail-strong text-ink hover:border-hay-dim'
             }`}
           >
-            {formatContext(tokens)}
+            {format.context(tokens)}
           </button>
         ))}
       </div>
@@ -464,20 +512,68 @@ function ContextField({ value, origin, allowEmpty, maxContext, onChange, onReset
           max={16_777_216}
           integer
           allowEmpty={allowEmpty}
-          placeholder="Ollama default"
-          describedBy={hintId}
+          placeholder={t('param.num_ctx_placeholder')}
+          describedBy={describedBy.length ? describedBy.join(' ') : undefined}
           className="w-36"
         />
-        <span className="text-xs text-hay">tokens</span>
+        <span className="text-xs text-hay">{t('tuner.tokens')}</span>
       </div>
-      <Help id={hintId} help={CONTEXT_HELP} className="mt-1.5">
-        {tooLong && (
-          <Caution>
-            Longer than the {formatContext(maxContext)} tokens this model was trained on; answers usually get worse past
-            that point.
-          </Caution>
-        )}
+      <Help id={hintId} text={t('help.num_ctx')} vram={t('help.num_ctx_vram')} className="mt-1.5">
+        {tooLong && <Caution>{t('tuner.too_long', { max: format.context(maxContext) })}</Caution>}
       </Help>
+      {value !== undefined && kvBytes !== null ? (
+        <MemoryEstimate id={estimateId} modelBytes={modelSize} kvBytes={kvBytes} context={value} />
+      ) : (
+        canEstimate && !expert && <p className="mt-2.5 text-xs text-hay">{t('estimate.pick')}</p>
+      )}
+      <LearnMore className="mt-1.5" text={t('learn.num_ctx')} topic={label} />
+    </div>
+  )
+}
+
+/**
+ * What the chosen context adds to the model in memory: its FP16 KV cache. An
+ * estimate: Ollama also needs some memory for its compute buffers.
+ */
+function MemoryEstimate({
+  id,
+  modelBytes,
+  kvBytes,
+  context,
+}: {
+  id: string
+  modelBytes: number
+  kvBytes: number
+  context: number
+}) {
+  const { t, format } = useI18n()
+  const titleId = useId()
+  return (
+    <div id={id} role="group" aria-labelledby={titleId} className="mt-3 rounded-lg border border-rail px-3 py-2.5">
+      <p id={titleId} className="text-xs font-medium text-ink">
+        {t('estimate.title')}
+      </p>
+      <dl className="mt-2 grid grid-cols-3 gap-x-3">
+        <div>
+          <dt className="text-xs text-hay">{t('estimate.model')}</dt>
+          <dd className="mt-0.5 font-mono text-sm text-ink">{format.bytes(modelBytes)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-hay">
+            <span aria-hidden="true">+ </span>
+            {t('estimate.kv')}
+          </dt>
+          <dd className="mt-0.5 font-mono text-sm text-ink">{format.bytes(kvBytes)}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-hay">
+            <span aria-hidden="true">≈ </span>
+            {t('estimate.total')}
+          </dt>
+          <dd className="mt-0.5 font-mono text-sm font-semibold text-ember">{format.bytes(modelBytes + kvBytes)}</dd>
+        </div>
+      </dl>
+      <p className="mt-2 text-xs text-hay">{t('estimate.note', { context: format.context(context) })}</p>
     </div>
   )
 }
@@ -492,18 +588,22 @@ interface SliderFieldProps {
 }
 
 function SliderField({ spec, value, origin, allowEmpty, onChange, onReset }: SliderFieldProps) {
+  const { t, format } = useI18n()
+  const { expert } = useExpertMode()
   const inputId = useId()
   const hintId = useId()
+  const label = t(`param.${spec.key}`)
   const shown = value ?? spec.fallback
   const clamped = Math.min(Math.max(shown, spec.min), spec.max)
   const fill = ((clamped - spec.min) / (spec.max - spec.min)) * 100
+  const describedBy = expert ? undefined : hintId
   return (
     <div>
       <div className="flex items-center gap-3">
         <label htmlFor={inputId} className="text-ink">
-          {spec.label}
+          {label}
         </label>
-        <OriginBadge origin={origin} label={spec.label} onReset={onReset} />
+        <OriginBadge origin={origin} label={label} onReset={onReset} />
         <NumberField
           id={inputId}
           value={value}
@@ -512,16 +612,16 @@ function SliderField({ spec, value, origin, allowEmpty, onChange, onReset }: Sli
           max={spec.inputMax}
           integer={spec.integer}
           allowEmpty={allowEmpty}
-          placeholder={formatNumber(spec.fallback)}
-          describedBy={hintId}
+          placeholder={format.number(spec.fallback)}
+          describedBy={describedBy}
           className="ml-auto w-20 text-right"
         />
       </div>
       <input
         type="range"
         className="fader mt-1"
-        aria-label={spec.label}
-        aria-describedby={hintId}
+        aria-label={label}
+        aria-describedby={describedBy}
         min={spec.min}
         max={spec.max}
         step={spec.step}
@@ -530,28 +630,36 @@ function SliderField({ spec, value, origin, allowEmpty, onChange, onReset }: Sli
         style={{ '--fill': `${fill}%` } as CSSProperties}
         onChange={(event) => onChange(Math.round(Number(event.target.value) * 1000) / 1000)}
       />
-      <Help id={hintId} help={spec.help} />
+      <Help id={hintId} text={t(`help.${spec.key}`)} />
+      <LearnMore className="mt-1.5" text={t(`learn.${spec.key}`)} topic={label} />
     </div>
   )
 }
 
 interface GpuFieldProps {
   value: number | undefined
+  /** How many layers the model has, from its metadata. */
+  layerCount: number | null
   origin: Origin
   onChange: (value: number | undefined) => void
   onReset: () => void
 }
 
-function GpuField({ value, origin, onChange, onReset }: GpuFieldProps) {
+function GpuField({ value, layerCount, origin, onChange, onReset }: GpuFieldProps) {
+  const { t } = useI18n()
+  const { expert } = useExpertMode()
   const inputId = useId()
   const hintId = useId()
+  const totalId = useId()
+  const label = t('param.num_gpu')
+  const describedBy = [layerCount === null ? null : totalId, expert ? null : hintId].filter(Boolean)
   return (
     <div>
       <div className="flex items-center gap-3">
         <label htmlFor={inputId} className="font-medium text-ink">
-          GPU layers
+          {label}
         </label>
-        <OriginBadge origin={origin} label="GPU layers" onReset={onReset} />
+        <OriginBadge origin={origin} label={label} onReset={onReset} />
         <NumberField
           id={inputId}
           value={value === -1 ? undefined : value}
@@ -560,32 +668,45 @@ function GpuField({ value, origin, onChange, onReset }: GpuFieldProps) {
           max={10_000}
           integer
           allowEmpty
-          placeholder="Automatic"
-          describedBy={hintId}
+          placeholder={t('param.num_gpu_placeholder')}
+          describedBy={describedBy.length ? describedBy.join(' ') : undefined}
           className="ml-auto w-28 text-right"
         />
       </div>
-      <Help id={hintId} help={GPU_HELP} className="mt-1.5" />
+      {layerCount !== null && (
+        <p id={totalId} className="mt-1 text-right text-xs text-hay">
+          {t('tuner.layers_total', { count: layerCount })}
+        </p>
+      )}
+      <Help id={hintId} text={t('help.num_gpu')} vram={t('help.num_gpu_vram')} className="mt-1.5" />
+      <LearnMore className="mt-1.5" text={t('learn.num_gpu')} topic={label} />
     </div>
   )
 }
 
-/** A setting's help: what it does and typical values, then what it costs in VRAM. */
+/**
+ * A setting's help: what it does and typical values, then what it costs in
+ * VRAM. Expert mode leaves both out; warnings about the value (children) stay.
+ */
 function Help({
   id,
-  help,
+  text,
+  vram,
   className = '',
   children,
 }: {
   id: string
-  help: ParamHelp
+  text: string
+  vram?: string
   className?: string
   children?: ReactNode
 }) {
+  const { expert } = useExpertMode()
+  if (expert && !children) return null
   return (
     <div id={id} className={`space-y-1.5 text-xs ${className}`}>
-      <p className="text-hay">{help.text}</p>
-      {help.vram && <Caution>{help.vram}</Caution>}
+      {!expert && <p className="text-hay">{text}</p>}
+      {!expert && vram && <Caution>{vram}</Caution>}
       {children}
     </div>
   )
@@ -599,3 +720,4 @@ function Caution({ children }: { children: ReactNode }) {
     </p>
   )
 }
+

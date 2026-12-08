@@ -136,3 +136,99 @@ export const PowerIcon = (props: IconProps) => (
     <path d="M7 6.5a7.5 7.5 0 1 0 10 0" />
   </Icon>
 )
+
+/** Load into memory: the eject symbol the other way up. */
+export const LoadIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M4.5 5.5h15" />
+    <path d="M12 19.5 4.5 11h15z" />
+  </Icon>
+)
+
+export const GlobeIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M3.5 12h17" />
+    <path d="M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5S9.6 5.8 12 3.5z" />
+  </Icon>
+)
+
+export const UploadIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 15.5v-11" />
+    <path d="m7 9 5-5 5 5" />
+    <path d="M4.5 20h15" />
+  </Icon>
+)
+
+export const SpinnerIcon = ({ className = '', ...props }: IconProps) => (
+  <Icon {...props} className={`motion-safe:animate-spin ${className}`}>
+    <path d="M20.5 12a8.5 8.5 0 1 1-8.5-8.5" />
+  </Icon>
+)
+
+/** Benchmark: a speedometer. */
+export const GaugeIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M4.3 17.5a8.5 8.5 0 1 1 15.4 0" />
+    <path d="m12 14 4-4.5" />
+    <circle cx="12" cy="14" r="1.4" fill="currentColor" stroke="none" />
+  </Icon>
+)
+
+/** Pinned in memory: a push pin. */
+export const PinIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8.5 3.5h7" />
+    <path d="M10 3.5v5L6.5 13h11L14 8.5v-5" />
+    <path d="M12 13v7.5" />
+  </Icon>
+)
+
+export const HeartIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12 19.5s-7.5-4.4-7.5-9.6A4 4 0 0 1 12 8a4 4 0 0 1 7.5 1.9c0 5.2-7.5 9.6-7.5 9.6z" />
+  </Icon>
+)
+
+/** Every server at once: a grid of four. */
+export const GridIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="4" y="4" width="6.5" height="6.5" rx="1.5" />
+    <rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" />
+    <rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" />
+    <rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" />
+  </Icon>
+)
+
+/** Copy to the clipboard: two sheets. */
+export const CopyIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2" />
+    <path d="M15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5" />
+  </Icon>
+)
+
+/** A second name for a model: a sheet behind one with a plus. */
+export const DuplicateIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M15.5 4H6a2 2 0 0 0-2 2v9.5" />
+    <rect x="8" y="8" width="12" height="12" rx="2" />
+    <path d="M14 11.5v5M11.5 14h5" />
+  </Icon>
+)
+
+export const ArrowRightIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M4.5 12h15" />
+    <path d="m13.5 6 6 6-6 6" />
+  </Icon>
+)
+
+/** Expert mode: a toggle switch. */
+export const ToggleIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.5" y="6.5" width="19" height="11" rx="5.5" />
+    <circle cx="16" cy="12" r="2.7" fill="currentColor" stroke="none" />
+  </Icon>
+)

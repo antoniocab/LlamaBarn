@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useI18n } from '../lib/i18n'
 import { AlertIcon, CheckIcon, CloseIcon, ExternalIcon } from './icons'
 
 type Tone = 'success' | 'error'
@@ -45,6 +46,7 @@ let nextId = 0
  * errors stay until dismissed. Screen readers hear each message once.
  */
 export function ToastProvider({ children }: { children: ReactNode }) {
+  const { t } = useI18n()
   const [toasts, setToasts] = useState<Toast[]>([])
   const region = useRef<HTMLElement>(null)
   const live = useRef<HTMLDivElement>(null)
@@ -75,7 +77,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     <ToastContext value={notify}>
       {children}
       <div ref={live} className="sr-only" aria-live="polite" />
-      <section ref={region} popover="manual" aria-label="Notifications" className="toasts">
+      <section ref={region} popover="manual" aria-label={t('toast.region')} className="toasts">
         {toasts.map((toast) => (
           <ToastItem key={toast.id} toast={toast} onDismiss={dismiss} />
         ))}
@@ -85,6 +87,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number) => void }) {
+  const { t } = useI18n()
   const [paused, setPaused] = useState(false)
 
   useEffect(() => {
@@ -97,7 +100,7 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
     // Keep keyboard users in the stack: move to the next notification, if any.
     const item = button.closest('[data-toast]')
     const next = item?.nextElementSibling ?? item?.previousElementSibling
-    next?.querySelector<HTMLButtonElement>('button[aria-label="Dismiss notification"]')?.focus()
+    next?.querySelector<HTMLButtonElement>('button[data-dismiss]')?.focus()
     onDismiss(toast.id)
   }
 
@@ -134,7 +137,8 @@ function ToastItem({ toast, onDismiss }: { toast: Toast; onDismiss: (id: number)
       <button
         type="button"
         className="grid size-7 shrink-0 place-items-center rounded-md text-hay hover:bg-rail hover:text-ink"
-        aria-label="Dismiss notification"
+        aria-label={t('toast.dismiss')}
+        data-dismiss
         onClick={(event) => close(event.currentTarget)}
       >
         <CloseIcon size={14} />

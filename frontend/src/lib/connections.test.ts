@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { connection, gpu } from '../test/data'
+import { problemText } from './errors'
+import { createI18n } from './i18n'
 import {
   PALETTE,
+  ProblemError,
   chatLink,
   checkBroadcast,
   checkChatUrl,
@@ -16,6 +19,19 @@ import {
   validateConnection,
   type ConnectionValues,
 } from './connections'
+
+const english = createI18n('en').t
+const spanish = createI18n('es').t
+
+/** What normalizeUrl throws: the problem's code, and its values if any. */
+function thrown(raw: string) {
+  try {
+    normalizeUrl(raw)
+  } catch (error) {
+    return error instanceof ProblemError ? error.problem : error
+  }
+  return null
+}
 
 function values(overrides: Partial<ConnectionValues> = {}): ConnectionValues {
   return {
@@ -43,17 +59,23 @@ describe('normalizeUrl', () => {
   })
 
   it.each([
-    ['', 'Enter the URL of the Ollama server.'],
-    ['192.168.1.50:11434', 'Start the URL with http:// or https://'],
-    ['ftp://gpu.lan', 'Only http:// and https:// URLs are supported.'],
-    ['http://gpu lan:11434', 'A URL can’t contain spaces.'],
-    ['http://:11434', 'Add the server’s address'],
-    ['http://gpu.lan:99999', 'The port must be a number from 1 to 65535.'],
-    ['http://gpu.lan:0', 'The port must be a number from 1 to 65535.'],
-    ['http://gpu.lan:11434/?debug=1', 'Remove the ?… or #… part'],
-    [`http://${'a'.repeat(2050)}`, 'That URL is too long.'],
-  ])('refuses %j', (raw, message) => {
-    expect(() => normalizeUrl(raw)).toThrow(message)
+    ['', 'url_required'],
+    ['192.168.1.50:11434', 'url_no_scheme'],
+    ['ftp://gpu.lan', 'url_bad_scheme'],
+    ['http://gpu lan:11434', 'url_spaces'],
+    ['http://:11434', 'url_no_host'],
+    ['http://gpu.lan:99999', 'url_bad_port'],
+    ['http://gpu.lan:0', 'url_bad_port'],
+    ['http://gpu.lan:11434/?debug=1', 'url_query'],
+    [`http://${'a'.repeat(2050)}`, 'url_too_long'],
+  ])('refuses %j', (raw, code) => {
+    expect(thrown(raw)).toEqual({ code })
+  })
+
+  it('says why in the reader’s language', () => {
+    const problem = thrown('192.168.1.50:11434') as { code: string }
+    expect(problemText(problem, english)).toBe('Start the URL with http:// or https://, e.g. http://192.168.1.50:11434.')
+    expect(problemText(problem, spanish)).toBe('Empieza la URL por http:// o https://, p. ej. http://192.168.1.50:11434.')
   })
 })
 
@@ -74,9 +96,10 @@ describe('addresses', () => {
 describe('field checks', () => {
   it('names', () => {
     expect(checkName('  GPU   Server ')).toBeNull()
-    expect(checkName('   ')).toBe('Give the server a name.')
-    expect(checkName('x'.repeat(41))).toBe('Keep the name to 40 characters or fewer.')
-    expect(checkName('GPU\u0007')).toBe('Use only visible characters in the name.')
+    expect(checkName('   ')).toEqual({ code: 'name_required' })
+    expect(checkName('x'.repeat(41))).toEqual({ code: 'name_too_long', params: { max: 40 } })
+    expect(checkName('GPU\u0007')).toEqual({ code: 'name_invisible' })
+    expect(problemText(checkName('x'.repeat(41))!, english)).toBe('Keep the name to 40 characters or fewer.')
   })
 
   it.each(['AA:BB:CC:DD:EE:FF', 'aa-bb-cc-dd-ee-ff', '  01:23:45:67:89:ab ', ''])('accepts the MAC address %j', (mac) => {
@@ -86,7 +109,7 @@ describe('field checks', () => {
   it.each(['AA:BB', 'AABBCCDDEEFF', 'AA:BB-CC:DD:EE:FF', 'GG:BB:CC:DD:EE:FF', 'AA:BB:CC:DD:EE:FF:00'])(
     'refuses the MAC address %j',
     (mac) => {
-      expect(checkMac(mac)).toBe('Use six pairs of hex digits, like AA:BB:CC:DD:EE:FF or AA-BB-CC-DD-EE-FF.')
+      expect(checkMac(mac)).toEqual({ code: 'mac_invalid' })
     },
   )
 
@@ -95,15 +118,19 @@ describe('field checks', () => {
   })
 
   it.each(['192.168.1', '256.1.1.1', '01.2.3.4', 'ff02::1', 'broadcast'])('refuses the broadcast address %j', (address) => {
-    expect(checkBroadcast(address)).toBe('Enter an IPv4 address, such as 192.168.1.255.')
+    expect(checkBroadcast(address)).toEqual({ code: 'broadcast_invalid' })
   })
 
   it('chat URLs', () => {
     expect(checkChatUrl('')).toBeNull()
     expect(checkChatUrl('http://192.168.1.50:3000/?models={model}')).toBeNull()
-    expect(checkChatUrl('open-webui.lan')).toBe('Start the chat URL with http:// or https://.')
-    expect(checkChatUrl('http://open-webui.lan:70000')).toBe('The port must be a number from 1 to 65535.')
-    expect(checkChatUrl('http://open webui.lan')).toBe('A URL can’t contain spaces.')
+    expect(checkChatUrl('open-webui.lan')).toEqual({ code: 'chat_url_no_scheme' })
+    expect(checkChatUrl('http://open-webui.lan:70000')).toEqual({ code: 'url_bad_port' })
+    expect(checkChatUrl('http://open webui.lan')).toEqual({ code: 'url_spaces' })
+    expect(checkChatUrl('http://')).toEqual({ code: 'chat_url_no_host' })
+    expect(problemText(checkChatUrl('http://')!, english)).toBe(
+      'Add the chat app’s address, e.g. http://192.168.1.50:3000/?models={model}.',
+    )
   })
 })
 
@@ -113,14 +140,17 @@ describe('duplicates', () => {
   it.each(['http://192.168.1.50:11434', 'HTTP://192.168.1.50:11434/', 'http://me:secret@192.168.1.50:11434'])(
     'finds the saved server at %j',
     (url) => {
-      expect(findDuplicates(values({ url }), saved)).toEqual({ url: 'This server is already added as “GPU Server”.' })
+      expect(findDuplicates(values({ url }), saved)).toEqual({
+        url: { code: 'url_duplicate', params: { name: 'GPU Server' } },
+      })
     },
   )
 
   it('finds a saved name in another case or spacing', () => {
-    expect(findDuplicates(values({ name: '  gpu   SERVER ' }), saved)).toEqual({
-      name: 'There’s already a server named “GPU Server”.',
-    })
+    const found = findDuplicates(values({ name: '  gpu   SERVER ' }), saved)
+    expect(found).toEqual({ name: { code: 'name_duplicate', params: { name: 'GPU Server' } } })
+    expect(problemText(found.name!, english)).toBe('There’s already a server named “GPU Server”.')
+    expect(problemText(found.name!, spanish)).toBe('Ya hay un servidor llamado «GPU Server».')
   })
 
   it('tells servers on other ports apart', () => {
@@ -134,8 +164,8 @@ describe('duplicates', () => {
   it('still compares an edited server with the others', () => {
     const laptop = connection({ id: 'laptop', name: 'Laptop', url: 'http://192.168.1.60:11434' })
     expect(findDuplicates(values({ name: 'GPU server', url: gpu.url }), [gpu, laptop], laptop.id)).toEqual({
-      name: 'There’s already a server named “GPU Server”.',
-      url: 'This server is already added as “GPU Server”.',
+      name: { code: 'name_duplicate', params: { name: 'GPU Server' } },
+      url: { code: 'url_duplicate', params: { name: 'GPU Server' } },
     })
   })
 })
@@ -148,18 +178,18 @@ describe('validateConnection', () => {
         [gpu],
       ),
     ).toEqual({
-      name: 'Give the server a name.',
-      url: 'Start the URL with http:// or https://, e.g. http://192.168.1.50:11434.',
-      chat_url: 'Start the chat URL with http:// or https://.',
-      mac_address: 'Use six pairs of hex digits, like AA:BB:CC:DD:EE:FF or AA-BB-CC-DD-EE-FF.',
-      wol_broadcast: 'Enter an IPv4 address, such as 192.168.1.255.',
+      name: { code: 'name_required' },
+      url: { code: 'url_no_scheme' },
+      chat_url: { code: 'chat_url_no_scheme' },
+      mac_address: { code: 'mac_invalid' },
+      wol_broadcast: { code: 'broadcast_invalid' },
     })
   })
 
   it('reports duplicates too', () => {
     expect(validateConnection(values({ name: 'GPU Server', url: gpu.url }), [gpu])).toEqual({
-      name: 'There’s already a server named “GPU Server”.',
-      url: 'This server is already added as “GPU Server”.',
+      name: { code: 'name_duplicate', params: { name: 'GPU Server' } },
+      url: { code: 'url_duplicate', params: { name: 'GPU Server' } },
     })
   })
 

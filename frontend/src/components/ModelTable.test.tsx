@@ -50,6 +50,43 @@ describe('Open in Chat', () => {
   })
 })
 
+describe('the actions of a row', () => {
+  it('are icons that show their names on hover, except Configure, which writes it', () => {
+    renderTable({
+      chatUrl: 'http://192.168.1.50:3000/?models={model}',
+      onLoad: vi.fn(),
+      onDuplicate: vi.fn(),
+      onBenchmark: vi.fn(),
+    })
+    const icons = [
+      screen.getByRole('button', { name: 'Load qwen3:8b' }),
+      screen.getByRole('link', { name: 'Open in Chat: qwen3:8b (new tab)' }),
+      screen.getByRole('button', { name: 'Duplicate qwen3:8b' }),
+      screen.getByRole('button', { name: 'Benchmark qwen3:8b' }),
+      screen.getByRole('button', { name: 'Delete qwen3:8b' }),
+    ]
+    for (const action of icons) {
+      // The tooltip says what a screen reader says.
+      expect(action).toHaveTextContent(/^$/)
+      expect(action).toHaveAttribute('title', action.getAttribute('aria-label'))
+    }
+    const configure = screen.getByRole('button', { name: 'Configure qwen3:8b' })
+    expect(configure).toHaveTextContent('Configure')
+    expect(configure).not.toHaveAttribute('title')
+  })
+
+  it('keep the tooltip in step while a model loads or is measured', () => {
+    renderTable({
+      onLoad: vi.fn(),
+      loading: new Set(['qwen3:8b']),
+      onBenchmark: vi.fn(),
+      benchmarking: 'qwen3:8b',
+    })
+    expect(screen.getByRole('button', { name: 'Loading qwen3:8b…' })).toHaveAttribute('title', 'Loading qwen3:8b…')
+    expect(screen.getByRole('button', { name: 'Measuring qwen3:8b…' })).toHaveAttribute('title', 'Measuring qwen3:8b…')
+  })
+})
+
 describe('Pull model', () => {
   it('waits for the server to answer', () => {
     renderTable({ models: null, canPull: false })

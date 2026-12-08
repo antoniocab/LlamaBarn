@@ -18,28 +18,79 @@
 If you already interact with your local models through coding agents, IDEs, or APIs, you don't need a massive chat suite just to bump `num_ctx` to 32K, download a GGUF from Hugging Face, or free up your VRAM. **LlamaBarn** gives you a single, fast dashboard to manage your Ollama servers without touching a `Modelfile`.
 
 <p align="center">
-  <img src="docs/screenshots/dashboard.png" alt="The LlamaBarn dashboard: the models in memory on GPU Server with their GPU and RAM use, above the list of installed models" width="1280">
+  <img src="docs/screenshots/dashboard.png" alt="The LlamaBarn dashboard for GPU Server: the models in memory with their GPU and RAM use, one of them pinned in VRAM, above the installed models with the speed of their last benchmark" width="1280">
 </p>
 
 ## Features
 
 - **All Your Ollama Servers in One Place:** Add every machine on your LAN or VPN from the web UI—a short welcome wizard sets up the first one. Each server has a name and a color, shows whether it is online, and every pull, change, or delete names the server it acts on.
-- **Live VRAM / RAM Monitor:** See loaded models in real time (`/api/ps`), inspect their GPU vs. CPU memory split, check remaining `keep_alive` timers, and unload models from VRAM in one click.
-- **Visual Parameter Tuner (No Modelfiles):** Adjust `num_ctx`, `temperature`, `top_p`, `top_k`, `repeat_penalty`, `num_gpu`, and `system` prompts with sliders and save new variants directly via Ollama's native API. Each setting explains what it does, with VRAM warnings for `num_ctx` and `num_gpu`.
-- **One-Click Presets:** Apply ready-to-use profiles (*Coding*, *Reasoning*, *Compact / Fast*) to any installed model in seconds.
+- **Fleet Overview:** *All servers*, at the top of the server menu, shows every server side by side: whether it is online, its Ollama version, the models it has in memory with their GPU / RAM split and an **Unload** button, how many models it has, and the disk they take. A server that doesn't answer says why, with **Retry** and, if it has a MAC address, **Wake Server**. **Open** goes to its full page.
+- **Live VRAM / RAM Monitor:** See loaded models in real time (`/api/ps`), inspect their GPU vs. CPU memory split, check remaining `keep_alive` timers, and unload models from VRAM in one click. **Pin in VRAM** keeps a loaded model in memory until you unload it (`keep_alive: -1`).
+- **Load Ahead of Time:** Put a model in memory before you need it, for 5 minutes, 30 minutes, an hour, or until you unload it, so the first request doesn't wait for it to load.
+- **One-Click Benchmark:** Measure a model's generation speed (tok/s), prompt processing speed, and load time with a short fixed prompt. The last result of each model is kept per server and shows as a badge in the model list.
+- **Visual Parameter Tuner (No Modelfiles):** Adjust `num_ctx`, `temperature`, `top_p`, `top_k`, `min_p`, `repeat_penalty`, `num_gpu`, and `system` prompts with sliders and save new variants directly via Ollama's native API. Each setting explains what it does, with VRAM warnings for `num_ctx` and `num_gpu`. Clear the system prompt to save a variant without one; replacing a model that is loaded unloads it, so its next use gets the new settings.
+- **Memory Estimate as You Tune:** The tuner shows how many layers the model has next to `num_gpu`, and under `num_ctx` a live estimate of the memory its KV cache takes at that context length (FP16), added to the model's size on disk. It is approximate: Ollama also needs some working buffers.
+- **Presets, Built-in and Your Own:** Apply ready-to-use profiles (*Coding*, *Reasoning*, *Compact / Fast*) to any installed model in seconds, or save the tuner's current settings and system prompt as a preset of your own, with a name and an optional description. Saved presets work for every model on every server, and can be deleted; the built-in ones stay.
+- **Modelfile & Template, Read-Only:** The tuner shows the Modelfile and the prompt template Ollama keeps for the model, each with a **Copy** button—also when LlamaBarn is opened over plain HTTP on your network.
+- **Duplicate a Model:** Save a model under a second name, for instance to tune the copy and keep the original as it is. Ollama only adds a name that points at the same files, so it is instant and takes no extra disk space.
 - **Direct Model Pulls with Live Progress:** Download models from the Ollama library or Hugging Face (`hf.co/...`) with real-time progress bars, speed readout (MB/s), and instant cancellation.
-- **Clean Inventory Management:** Search, sort, inspect quantization/parameter details, and delete unused weights to reclaim disk space.
+- **Hugging Face Search:** Find GGUF repositories by name from the pull dialog, sorted by downloads, then pull one of their quantizations (Q4_K_M, Q8_0…) in one click. Each is listed with its size.
+- **Clean Inventory Management:** Search, sort, inspect quantization/parameter details, and delete unused weights to reclaim disk space. The list refreshes itself every 30 seconds while the page is open, so models pulled or removed by other apps show up.
+- **Guided or Expert:** Guided mode explains each setting with everyday examples and *Learn more* sections; expert mode hides the explanations for a denser view. See [Guided and expert mode](#guided-and-expert-mode).
+- **English and Spanish:** The interface follows your browser's language, and switches from the top bar. A new language is one JSON file; see [Languages](#languages).
 - **Wake-on-LAN:** Switch on a sleeping GPU workstation from the dashboard and watch it come online.
 - **Open in Chat:** Give a server the URL of your chat app (e.g., Open WebUI) and jump from any model, or a variant you just saved, straight into it.
-- **Single Lightweight Container:** One Docker image serving both the FastAPI proxy and the static React UI—saved servers live in a small JSON file, zero external databases required.
+- **Import / Export:** Move your list of servers to another LlamaBarn, or keep a copy, as one JSON file.
+- **Command Palette:** Press <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on a Mac), or the search button in the top bar, to switch servers, open the fleet overview, pull a model, add a server, refresh, turn expert mode on or off, change the language, or open the tuner of any model installed on the server shown—all from the keyboard.
+- **Single Lightweight Container:** One Docker image serving both the FastAPI proxy and the static React UI—saved servers, benchmarks and presets live in small JSON files, zero external databases required.
 
 <p align="center">
-  <img src="docs/screenshots/tuner.png" alt="The tuner for qwen3:32b with the Coding preset applied: context length with a VRAM warning, the temperature and top P sliders, and the name of the variant to save" width="480">
+  <img src="docs/screenshots/fleet.png" alt="All servers: GPU Server and Laptop online, each with the models it has in memory, their share on the GPU and an Unload button, and Workstation offline (connection refused) with Wake Server and Retry" width="1280">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/pull.png" alt="A pull of qwen3:14b to GPU Server at 14 percent: 560 MB of 4.0 GB at 79.4 MB/s, about 43 seconds left" width="608">
+  <img src="docs/screenshots/tuner.png" alt="The tuner for qwen3:32b with the Coding preset applied: the built-in presets and two saved ones, a 32K context with its VRAM warning, and the estimated memory: 20.2 GB on disk plus 8.6 GB of KV cache" width="380">
+  <img src="docs/screenshots/modelfile.png" alt="The Modelfile and the prompt template of qwen3:32b in the tuner, read-only, each with a Copy button" width="380">
 </p>
+
+<p align="center">
+  <img src="docs/screenshots/huggingface.png" alt="The pull dialog after a Hugging Face search for qwen3 8b: the quantizations of unsloth/Qwen3-8B-GGUF with their sizes, Q4_K_M marked Balanced, each with a Pull button" width="456">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/pull.png" alt="A pull of hf.co/unsloth/Qwen3-8B-GGUF:Q4_K_M to GPU Server at 10 percent: 523 MB of 5.0 GB at 82.1 MB/s, about 55 seconds left" width="608">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/benchmark.png" alt="The last benchmark of qwen3:32b on GPU Server: 38.6 tok/s generating, 612 tok/s reading the prompt, and a 21 ms load time, as it was already in memory" width="358">
+  <img src="docs/screenshots/palette.png" alt="The command palette: the servers with their status, actions such as pulling a model or switching to Spanish, and the models on GPU Server" width="402">
+</p>
+
+## What's New in v1.2.0
+
+**Easier to follow**
+
+- **English and Spanish:** the interface follows the browser's language and switches from the top bar; a new language is one JSON file. See [Languages](#languages).
+- **Guided and expert mode:** every setting explained with typical values and *Learn more* sections, or a denser view without them; warnings always show. See [Guided and expert mode](#guided-and-expert-mode).
+
+**Speed and memory**
+
+- **Benchmark:** generation speed (tok/s), prompt processing speed and load time of a model, with the last result kept per server.
+- **Memory estimate:** the model's layers next to `num_gpu`, and the memory the KV cache takes at the context length chosen.
+- **Load ahead and pin:** put a model in memory before it is needed, or keep it there until you unload it.
+
+**Models**
+
+- **Hugging Face search:** find GGUF repositories from the pull dialog and pull one of their quantizations in one click.
+- **Your own presets:** save the tuner's settings and system prompt as presets, next to the built-in ones, for any model on any server.
+- **Modelfile & Template:** read and copy what Ollama keeps for a model, from the tuner.
+- **Duplicate:** a model under a second name, instantly and without extra disk space.
+
+**Servers and navigation**
+
+- **Fleet overview:** every server at a glance: memory, models, disk, and why one is offline.
+- **Command palette:** <kbd>Ctrl</kbd>+<kbd>K</kbd> / <kbd>⌘</kbd>+<kbd>K</kbd> for servers, actions and models.
+- **Import / export:** the list of servers as one JSON file, to move or keep.
 
 ## What LlamaBarn is NOT
 
@@ -65,13 +116,15 @@ To keep the tool fast, focused, and easy to maintain, LlamaBarn intentionally ex
 3. Open `http://localhost:11450` in your browser. With no server saved yet, a short wizard asks for the first one: a name, its URL (e.g. `http://192.168.1.50:11434`), a color, and optionally a chat URL and Wake-on-LAN details. **Test Connection** checks it before you save.
 
 <p align="center">
-  <img src="docs/screenshots/welcome.png" alt="The welcome wizard: a server named GPU Server at http://192.168.1.50:11434 after a successful connection test, the accent colors, the chat URL, and the collapsed Wake-on-LAN settings" width="420">
+  <img src="docs/screenshots/welcome.png" alt="The welcome wizard: a server named GPU Server at http://192.168.1.50:11434 after a successful connection test, the accent colors, the chat URL, the collapsed Wake-on-LAN settings, and a link to import the servers of another LlamaBarn" width="420">
 </p>
 
 Add more servers later from the server menu at the top (**Add Connection**), where each one can also be edited or removed. They are saved in `./data/connections.json`, which the compose file mounts, so they survive rebuilds and upgrades.
 
+The same menu has **Export**, which downloads every saved server as a JSON file, and **Import…**, which adds the servers of such a file. Servers already saved (same URL or same name) and entries that aren't valid are skipped, and LlamaBarn lists which ones and why. Moving to a new machine? The welcome wizard can import the file too. A copy of `connections.json` works as well.
+
 <p align="center">
-  <img src="docs/screenshots/servers.png" alt="The server menu: GPU Server and Laptop online, Workstation offline with a Wake Server button, and Add Connection" width="649">
+  <img src="docs/screenshots/servers.png" alt="The server menu: All servers at the top, then GPU Server (the current one) and Laptop online, Workstation offline with a Wake Server button, and Add Connection, Import… and Export" width="649">
 </p>
 
 **Ollama on the same machine as Docker?** Use `http://host.docker.internal:11434` (the wizard offers it). On Linux, start Ollama with `OLLAMA_HOST=0.0.0.0` so it accepts connections from the container.
@@ -85,6 +138,10 @@ OLLAMA_URL=http://192.168.1.50:11434 docker compose up -d
 ### Upgrading from v1
 
 Run `git pull` and `docker compose up -d` as usual; the image is rebuilt. v1.1 keeps its servers in `./data`, created on the first start. The compose file no longer sets `OLLAMA_URL` by default, so that first start shows the welcome wizard, which offers v1's default, `http://host.docker.internal:11434`, in one click. If you set `OLLAMA_URL` yourself, that server is added for you instead.
+
+### Upgrading from v1.1
+
+Run `git pull` and `docker compose up -d`. Saved servers and settings carry over unchanged. The interface now starts in your browser's language (English or Spanish). With `network_mode: host`, where `host.docker.internal` doesn't exist, the wizard now offers `http://localhost:11434` for an Ollama on the same machine. Benchmark results are saved next to the servers, in `./data/benchmarks.json`, created by the first benchmark, and presets you save go to `./data/presets.json`, created with the first one.
 
 ### `docker-compose.yml` Reference
 
@@ -102,7 +159,9 @@ services:
       - OLLAMA_URL=${OLLAMA_URL:-}
       - CHAT_URL=${CHAT_URL:-}
     volumes:
-      # The saved servers (connections.json), kept across rebuilds and upgrades.
+      # LlamaBarn's files, kept across rebuilds and upgrades: the saved servers
+      # (connections.json), the last benchmarks (benchmarks.json) and the presets
+      # you saved (presets.json).
       - ./data:/data
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -121,10 +180,10 @@ services:
 | :--- | :--- | :--- |
 | `OLLAMA_URL` | *(empty)* | Optional. A first server to add when none is saved, named after its host (`Local Ollama` for this machine). If the list is empty again at a later start, it is added again: unset it to get the welcome wizard back. |
 | `CHAT_URL` | *(empty)* | Optional. The chat URL of that first server, with `{model}` where the model name goes, e.g. `http://192.168.1.50:3000/?models={model}`. |
-| `DATA_DIR` | `/data` in the image, `./data` in a checkout | Folder of `connections.json`, the saved servers. |
+| `DATA_DIR` | `/data` in the image, `./data` in a checkout | Folder of `connections.json`, the saved servers, `benchmarks.json`, the last benchmark of each model, and `presets.json`, the presets you saved. |
 | `PORT` | `11450` | Port exposed by the LlamaBarn web server. |
 
-Everything else (servers, colors, chat URLs, Wake-on-LAN details) is set up in the web UI. `connections.json` is plain JSON: back it up with the rest of your files, or edit it while LlamaBarn is stopped.
+Everything else (servers, colors, chat URLs, Wake-on-LAN details, presets) is set up in the web UI. `connections.json` and `presets.json` are plain JSON: back them up with the rest of your files, or edit them while LlamaBarn is stopped. If LlamaBarn can't use one of them, or some of its entries, it keeps the original as `connections.json.bak` or `presets.json.bak` and says so in its log. `benchmarks.json` only keeps results, and LlamaBarn makes a new one if it is deleted. Removing a server removes its benchmarks, and deleting a model, saving over it from the tuner, or duplicating another model onto its name removes the model's.
 
 ## Wake-on-LAN
 
@@ -140,6 +199,44 @@ LlamaBarn can switch on a machine that is asleep or off, so a GPU workstation do
 
 The packet is a broadcast, so LlamaBarn has to be on the same network as the machine. Docker's default bridge network keeps broadcasts inside: on a Linux host, uncomment `network_mode: host` in `docker-compose.yml` and remove `ports:` (LlamaBarn then listens on the host's port 11450). Broadcasts don't cross routers or most VPNs either.
 
+## Guided and expert mode
+
+LlamaBarn starts in guided mode. Each setting in the tuner says what it does and which values are typical, and has a *Learn more* section that explains it with everyday examples: what the context length holds, how temperature, Top P, Top K and Min P pick the next word, when a repeat penalty helps, what GPU layers do, and what a system prompt is for. The memory monitor explains the GPU / RAM split, `keep_alive` and pinning, the model list explains quantization (Q4_K_M vs. Q8_0), a benchmark says what each speed measures, the pull dialog explains tags and `hf.co/` names and which quantization to start with, and the fleet overview, the Duplicate dialog, the preset form, the Modelfile viewer and the command palette say what they do.
+
+Turn on **Expert mode** in the top bar to hide those explanations, the *Learn more* sections and the secondary hints. Warnings and errors always show: a value or name that can't be used, a server already saved, a variant that replaces a model, a context longer than the one the model was trained on. The choice is remembered in the browser.
+
+## Languages
+
+The interface is in English and Spanish. It starts in the language chosen before in that browser; the first time, it follows the browser's preferred languages (any variant of Spanish gives Spanish) and falls back to English. Change it from the top bar, or from the welcome screen.
+
+Numbers, sizes, dates and times are written the language's way (`5,2 GB` and `hace 3 horas` in Spanish). The API itself answers in English: its errors carry a `code` and `params` as well, which the interface turns into the reader's language.
+
+### Adding a language
+
+1. Copy `frontend/src/locales/en.json` to a file named after the language's code, such as `fr.json` or `pt.json`.
+2. Translate the values, never the keys. Set `language.name` to the language's name in that language (`Français`), as the language menu shows it.
+3. Keep every `{placeholder}` as it is; you can move it within the sentence. Messages that depend on a number are objects such as `{"one": "…", "other": "…"}`: give the forms your language uses (`zero`, `one`, `two`, `few`, `many`, `other`, as in [`Intl.PluralRules`](https://developer.mozilla.org/docs/Web/JavaScript/Reference/Global_Objects/Intl/PluralRules)), always including `other`. The form is chosen by `count`.
+4. Run `npm test` in `frontend/`: it checks that the new file has the same keys and placeholders as English. A message left out shows in English.
+5. Rebuild (`docker compose up -d --build`). The new language appears in the menu, and browsers that prefer it start in it.
+
+Nothing else has to change. Keep technical terms people search for as they are, such as VRAM, GPU, RAM, Ollama, Wake-on-LAN, and the Top P / Top K / Min P setting names.
+
+## API
+
+The REST API behind the interface is documented at `http://localhost:11450/api/docs`. Requests for models name a saved server with `?connection_id=…`. Some endpoints worth knowing for scripts:
+
+- `POST /api/load?connection_id=…` with `{"model": "qwen3:8b", "keep_alive": "30m"}` loads a model into memory now. `keep_alive` is a duration (`"5m"`, the default, `"30m"`, `"1h"`), a number of seconds, or `-1` to keep it until it is unloaded. Loading a large model from disk can take minutes, so the request waits for up to five. Embedding models are loaded too.
+- `POST /api/unload?connection_id=…` with `{"model": "qwen3:8b"}` frees its memory.
+- `POST /api/models/tune?connection_id=…` saves a variant with new `parameters` (including `min_p`). Leave `system` out to keep the model's system prompt, or send `"system": ""` to save the variant without one.
+- `POST /api/models/benchmark?connection_id=…` with `{"model": "qwen3:8b"}` generates 64 tokens from a short fixed prompt at temperature 0, saves the result and answers with it: `gen_tok_s`, `prompt_tok_s`, `load_ms`, `eval_count`, `total_ms` and `measured_at` (UTC). The model is loaded first if it wasn't, so the request waits for up to three minutes; a model already in memory keeps the time it had left, and a pinned one stays pinned. One benchmark runs at a time on each server: while one runs, another request for the same server answers 409 (`benchmark_busy`). `GET /api/benchmarks?connection_id=…` lists the last result of each model, without asking Ollama.
+- `GET /api/huggingface/search?q=qwen3+8b&limit=10` finds GGUF repositories on Hugging Face, most downloaded first. `GET /api/huggingface/files?repo=unsloth/Qwen3-8B-GGUF` lists a repository's GGUF files, a model split in parts counting as one, each with its quantization, its size, and the name to pull (`hf.co/unsloth/Qwen3-8B-GGUF:Q4_K_M`).
+- `POST /api/models/show?connection_id=…` with `{"model": "qwen3:8b"}` answers with the model's details, its `modelfile` and its prompt `template` included.
+- `POST /api/models/copy?connection_id=…` with `{"source": "qwen3:8b", "destination": "qwen3:8b-copy"}` saves a model under a second name (Ollama's `/api/copy`). A model that already has that name is replaced; the model's own name is refused.
+- `GET /api/presets` lists the presets you saved. `POST /api/presets` with `{"name": "Long context", "description": "For big repos", "parameters": {"num_ctx": 32768, "temperature": 0.6}, "system": null}` saves one, `PUT /api/presets/{id}` changes it, and `DELETE /api/presets/{id}` removes it. Names are unique, ignoring case; `system: null` leaves the model's system prompt as it is.
+- `GET /api/connections/export` downloads the saved servers; `POST /api/connections/import` with `{"connections": [...]}` adds them, and answers with the servers `imported` and the entries `skipped`, with the reason for each.
+
+Errors answer with `detail`, in English, and with a `code` and its `params` for programs that need to tell them apart.
+
 ## Security
 
 LlamaBarn has no accounts or login. Run it on your LAN or a private VPN (WireGuard, Tailscale) only, **never exposed to the public Internet**: anyone who can open it can
@@ -148,7 +245,9 @@ LlamaBarn has no accounts or login. Run it on your LAN or a private VPN (WireGua
 - add servers, which makes the LlamaBarn host connect to any address they enter, including other services on your network;
 - send Wake-on-LAN packets.
 
-Don't forward port 11450 on your router. Note that a server URL with a user name and password (`http://user:pass@host:11434`) is stored as typed in `connections.json`.
+Don't forward port 11450 on your router. Note that a server URL with a user name and password (`http://user:pass@host:11434`) is stored as typed in `connections.json`, and an export file has it too: keep exports as private as that file.
+
+The Hugging Face search is the only feature that has LlamaBarn itself reach the Internet: when you use it, the LlamaBarn host sends what you type to `huggingface.co`, with no account or token. Downloads go from Hugging Face to your Ollama server, as with any `ollama pull`.
 
 ## Local Development
 
@@ -162,7 +261,7 @@ pip install -r requirements-dev.txt
 OLLAMA_URL=http://localhost:11434 uvicorn app.main:app --reload --port 11450
 ```
 
-Saved servers go to `./data` in the repository unless `DATA_DIR` says otherwise.
+Saved servers, benchmarks and presets go to `./data` in the repository unless `DATA_DIR` says otherwise.
 
 Run tests:
 
@@ -188,8 +287,8 @@ npm run lint
 ## Tech Stack
 
 - **Backend:** Python 3.12, FastAPI, `httpx` (async + SSE streaming), Uvicorn
-- **Frontend:** React, TypeScript, Vite, Tailwind CSS (tests: Vitest, Testing Library)
-- **Storage:** One JSON file (`connections.json`), no database
+- **Frontend:** React, TypeScript, Vite, Tailwind CSS; translations as JSON files, formatted with the browser's `Intl` (tests: Vitest, Testing Library)
+- **Storage:** Three JSON files (`connections.json`, `benchmarks.json`, `presets.json`), written atomically, no database
 - **Deployment:** Multi-stage Docker build (`python:3.12-slim`)
 
 ## License

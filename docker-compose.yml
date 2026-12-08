@@ -11,7 +11,9 @@ services:
       - OLLAMA_URL=${OLLAMA_URL:-}
       - CHAT_URL=${CHAT_URL:-}
     volumes:
-      # The saved servers (connections.json), kept across rebuilds and upgrades.
+      # LlamaBarn's files, kept across rebuilds and upgrades: the saved servers
+      # (connections.json), the last benchmarks (benchmarks.json) and the presets
+      # you saved (presets.json).
       - ./data:/data
     extra_hosts:
       - "host.docker.internal:host-gateway"

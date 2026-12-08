@@ -8,8 +8,8 @@ export type WakeState =
   | { phase: 'sending' }
   /** The packet went out; the server is checked every few seconds. */
   | { phase: 'waiting'; startedAt: number; sent: WakeResult }
-  /** The packet could not be sent. */
-  | { phase: 'failed'; message: string }
+  /** The packet could not be sent; `error` is what the API said. */
+  | { phase: 'failed'; error: unknown }
   /** Sent, but the server did not answer in time. */
   | { phase: 'timeout'; sent: WakeResult }
 
@@ -17,7 +17,7 @@ interface WakeOptions {
   /** Ask the server for its status now; resolves to whether it answered. */
   check: (id: string) => Promise<boolean>
   onOnline: (connection: Connection) => void
-  onFailed: (connection: Connection, message: string) => void
+  onFailed: (connection: Connection, error: unknown) => void
 }
 
 /** Wake-on-LAN for any number of servers at once, each followed until it answers or time runs out. */
@@ -72,9 +72,8 @@ export function useWake({ check, onOnline, onFailed }: WakeOptions) {
         sent = await api.wake(id)
       } catch (error) {
         if (current.current[id]?.phase !== 'sending') return // stopped or answered meanwhile
-        const message = error instanceof Error ? error.message : String(error)
-        update(id, { phase: 'failed', message })
-        latest.current.onFailed(connection, message)
+        update(id, { phase: 'failed', error })
+        latest.current.onFailed(connection, error)
         return
       }
       if (current.current[id]?.phase !== 'sending') return
