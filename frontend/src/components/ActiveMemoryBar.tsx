@@ -109,7 +109,7 @@ function Totals({ data, vramGb, ramGb }: { data: RunningModels; vramGb: number |
       <div className="flex gap-1.5">
         <dt className="text-hay">{t('memory.ram')}</dt>
         <dd className="font-mono text-ink">
-          <MemoryAmount bytes={data.total_size - data.total_vram} capacityGb={ramGb} />
+          <MemoryAmount bytes={Math.max(0, data.total_size - data.total_vram)} capacityGb={ramGb} />
         </dd>
       </div>
       <div className="flex gap-1.5">

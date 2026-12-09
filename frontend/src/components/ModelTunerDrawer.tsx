@@ -242,6 +242,7 @@ function TunerPanel({ connection, model, titleId, existing, loaded, onClose, onS
               details={details}
               modelSize={model.size}
               server={connection}
+              cpuOnly={values.num_gpu === 0}
               onChange={(value) => setParam('num_ctx', value)}
               onReset={() => resetParam('num_ctx')}
             />
@@ -454,6 +455,8 @@ interface ContextFieldProps {
   modelSize: number
   /** The server the model is on, with the memory set for it to compare the estimate with. */
   server: Pick<Connection, 'name' | 'vram_gb' | 'ram_gb'>
+  /** GPU layers set to 0: the model goes in RAM only. */
+  cpuOnly: boolean
   onChange: (value: number | undefined) => void
   onReset: () => void
 }
@@ -466,6 +469,7 @@ function ContextField({
   details,
   modelSize,
   server,
+  cpuOnly,
   onChange,
   onReset,
 }: ContextFieldProps) {
@@ -526,7 +530,14 @@ function ContextField({
         {tooLong && <Caution>{t('tuner.too_long', { max: format.context(maxContext) })}</Caution>}
       </Help>
       {value !== undefined && kvBytes !== null ? (
-        <MemoryEstimate id={estimateId} modelBytes={modelSize} kvBytes={kvBytes} context={value} server={server} />
+        <MemoryEstimate
+          id={estimateId}
+          modelBytes={modelSize}
+          kvBytes={kvBytes}
+          context={value}
+          server={server}
+          cpuOnly={cpuOnly}
+        />
       ) : (
         canEstimate && !expert && <p className="mt-2.5 text-xs text-hay">{t('estimate.pick')}</p>
       )}
@@ -539,7 +550,7 @@ function ContextField({
  * What the chosen context adds to the model in memory: its FP16 KV cache. An
  * estimate: Ollama also needs some memory for its compute buffers. With the
  * server's memory set, it says whether the total fits there: in green, amber or
- * red, in expert mode too.
+ * red, in expert mode too. With 0 GPU layers only the RAM counts.
  */
 function MemoryEstimate({
   id,
@@ -547,17 +558,19 @@ function MemoryEstimate({
   kvBytes,
   context,
   server,
+  cpuOnly,
 }: {
   id: string
   modelBytes: number
   kvBytes: number
   context: number
   server: Pick<Connection, 'name' | 'vram_gb' | 'ram_gb'>
+  cpuOnly: boolean
 }) {
   const { t, format } = useI18n()
   const titleId = useId()
   const { vram_gb: vram, ram_gb: ram } = server
-  const fit = memoryFit(modelBytes + kvBytes, vram, ram)
+  const fit = memoryFit(modelBytes + kvBytes, vram, ram, cpuOnly)
   const values = {
     server: server.name,
     vram: format.gigabytes(vram ?? 0),
@@ -603,7 +616,7 @@ function MemoryEstimate({
       {fit === 'over' && (
         <p className="mt-2 flex gap-1.5 rounded-md border border-alarm/40 bg-alarm/10 px-2.5 py-2 text-xs font-medium text-[#ffc2c8]">
           <AlertIcon size={13} className="mt-px shrink-0" />
-          <span>{t('estimate.too_big', values)}</span>
+          <span>{t(cpuOnly ? 'estimate.too_big_ram' : 'estimate.too_big', values)}</span>
         </p>
       )}
       <p className="mt-2 text-xs text-hay">{t('estimate.note', { context: format.context(context) })}</p>

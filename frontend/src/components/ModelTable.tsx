@@ -261,7 +261,7 @@ export function ModelTable({
                   <ModelRow
                     key={model.name}
                     model={model}
-                    inMemory={loaded.has(model.name)}
+                    inMemory={[...loaded].some((other) => sameModel(other, model.name))}
                     loading={loading.has(model.name)}
                     highlighted={highlight !== null && sameModel(model.name, highlight)}
                     chat={chatLink(chatUrl, model.name)}

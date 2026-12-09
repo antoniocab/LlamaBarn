@@ -59,15 +59,17 @@ export function FleetView({ ref, connections, statuses, waking, onOpen, onRetry,
   const load = useCallback(async (id: string) => {
     const round = (rounds.current.get(id) ?? 0) + 1
     rounds.current.set(id, round)
-    let next: ServerData
+    let next: (previous: ServerData | undefined) => ServerData
     try {
       const [running, models] = await Promise.all([api.running(id), api.models(id)])
-      next = { running, models, error: null }
+      next = () => ({ running, models, error: null })
     } catch (error) {
-      next = { running: null, models: null, error }
+      // A read that fails (a timeout, say) keeps what the card shows; the
+      // error shows only when there is nothing to show.
+      next = (previous) => ({ running: previous?.running ?? null, models: previous?.models ?? null, error })
     }
     if (rounds.current.get(id) !== round) return
-    setData((all) => ({ ...all, [id]: next }))
+    setData((all) => ({ ...all, [id]: next(all[id]) }))
   }, [])
 
   const loadAll = useCallback(async () => {
@@ -363,7 +365,7 @@ function Capacity({ connection, running }: { connection: Connection; running: Ru
         <div className="flex gap-1">
           <dt className="text-hay">{t('memory.ram')}</dt>
           <dd className="font-mono text-ink">
-            <MemoryAmount bytes={running.total_size - running.total_vram} capacityGb={ram} />
+            <MemoryAmount bytes={Math.max(0, running.total_size - running.total_vram)} capacityGb={ram} />
           </dd>
         </div>
       ) : null}

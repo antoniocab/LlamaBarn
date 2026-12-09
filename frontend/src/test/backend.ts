@@ -89,7 +89,7 @@ function normalizeMac(mac: string | null): string | null {
 }
 
 /** The version the app reports, as backend/app/__init__.py has it. */
-export const APP_VERSION = '1.2.1'
+export const APP_VERSION = '1.2.2'
 
 /** Error answers as the API gives them: English, and a code with its values for translations. */
 function problem(detail: string, code: string, params: Record<string, unknown> = {}) {

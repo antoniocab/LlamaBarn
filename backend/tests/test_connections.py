@@ -258,7 +258,8 @@ def test_new_connection_is_normalized_and_saved(empty_client: TestClient, data_d
         "ram_gb": 64.0,
     }
     assert saved_file(data_dir) == [created]
-    assert stat.S_IMODE((data_dir / "connections.json").stat().st_mode) == 0o644
+    # A URL can hold a user and password: only the user LlamaBarn runs as may read the file.
+    assert stat.S_IMODE((data_dir / "connections.json").stat().st_mode) == 0o600
     assert [path.name for path in data_dir.iterdir()] == ["connections.json"]  # no temporary file left
 
 
@@ -689,11 +690,14 @@ def test_without_ollama_url_there_is_nothing(empty_client: TestClient, data_dir:
 def test_a_corrupt_file_is_kept_aside(make_client: MakeClient, data_dir: Path) -> None:
     data_dir.mkdir()
     (data_dir / "connections.json").write_text("{not json")
+    os.chmod(data_dir / "connections.json", 0o644)
 
     client = make_client(ollama_url=None)
 
     assert client.get("/api/connections").json() == {"connections": []}
-    assert (data_dir / "connections.json.bak").read_text() == "{not json"
+    backup = data_dir / "connections.json.bak"
+    assert backup.read_text() == "{not json"
+    assert stat.S_IMODE(backup.stat().st_mode) == 0o600
 
 
 def test_unusable_entries_are_dropped_and_the_original_kept(make_client: MakeClient, data_dir: Path) -> None:
@@ -708,6 +712,7 @@ def test_unusable_entries_are_dropped_and_the_original_kept(make_client: MakeCli
         ]
     )
     (data_dir / "connections.json").write_text(original)
+    os.chmod(data_dir / "connections.json", 0o644)
 
     connections = make_client(ollama_url=None).get("/api/connections").json()["connections"]
 
@@ -717,6 +722,9 @@ def test_unusable_entries_are_dropped_and_the_original_kept(make_client: MakeCli
     assert connections[1]["id"]  # given one
     assert saved_file(data_dir) == connections
     assert (data_dir / "connections.json.bak").read_text() == original
+    # Both may hold a password in a URL: readable by LlamaBarn's user only.
+    assert stat.S_IMODE((data_dir / "connections.json").stat().st_mode) == 0o600
+    assert stat.S_IMODE((data_dir / "connections.json.bak").stat().st_mode) == 0o600
 
 
 def test_a_file_from_before_v1_2_1_is_read_as_it_is(make_client: MakeClient, data_dir: Path) -> None:

@@ -29,7 +29,7 @@ If you already interact with your local models through coding agents, IDEs, or A
 - **Load Ahead of Time:** Put a model in memory before you need it, for 5 minutes, 30 minutes, an hour, or until you unload it, so the first request doesn't wait for it to load.
 - **One-Click Benchmark:** Measure a model's generation speed (tok/s), prompt processing speed, and load time with a short fixed prompt. The last result of each model is kept per server and shows as a badge in the model list.
 - **Visual Parameter Tuner (No Modelfiles):** Adjust `num_ctx`, `temperature`, `top_p`, `top_k`, `min_p`, `repeat_penalty`, `num_gpu`, and `system` prompts with sliders and save new variants directly via Ollama's native API. Each setting explains what it does, with VRAM warnings for `num_ctx` and `num_gpu`. Clear the system prompt to save a variant without one; replacing a model that is loaded unloads it, so its next use gets the new settings.
-- **Memory Estimate as You Tune:** The tuner shows how many layers the model has next to `num_gpu`, and under `num_ctx` a live estimate of the memory its KV cache takes at that context length (FP16), added to the model's size on disk. It is approximate: Ollama also needs some working buffers. With the server's VRAM and RAM set, it also says whether that fits in the VRAM, goes past it so Ollama moves layers to system RAM (slower), or is more than VRAM and RAM together.
+- **Memory Estimate as You Tune:** The tuner shows how many layers the model has next to `num_gpu`, and under `num_ctx` a live estimate of the memory its KV cache takes at that context length (FP16), added to the model's size on disk. It is approximate: Ollama also needs some working buffers. With the server's VRAM and RAM set, it also says whether that fits in the VRAM, goes past it so Ollama moves layers to system RAM (slower), or is more than VRAM and RAM together. With `num_gpu` at 0, only the RAM counts.
 - **Presets, Built-in and Your Own:** Apply ready-to-use profiles (*Coding*, *Reasoning*, *Compact / Fast*) to any installed model in seconds, or save the tuner's current settings and system prompt as a preset of your own, with a name and an optional description. Saved presets work for every model on every server, and can be deleted; the built-in ones stay.
 - **Modelfile & Template, Read-Only:** The tuner shows the Modelfile and the prompt template Ollama keeps for the model, each with a **Copy** button—also when LlamaBarn is opened over plain HTTP on your network.
 - **Duplicate a Model:** Save a model under a second name, for instance to tune the copy and keep the original as it is. Ollama only adds a name that points at the same files, so it is instant and takes no extra disk space.
@@ -66,9 +66,20 @@ If you already interact with your local models through coding agents, IDEs, or A
   <img src="docs/screenshots/palette.png" alt="The command palette: the servers with their status, actions such as pulling a model or switching to Spanish, and the models on GPU Server" width="402">
 </p>
 
+## What's New in v1.2.2
+
+Fixes, with no change to how LlamaBarn looks:
+
+- **Private server list:** `connections.json` and its `.bak` are now readable only by the user LlamaBarn runs as (mode 0600), since a server URL can hold a user and password. If Docker created `./data`, that is the container's user (uid 10001): read the file from the host with `sudo`, or use **Export**.
+- **Downloads:** the progress stream is read the same whether its lines end in `\n`, `\r\n` or `\r`, and progress that can't be read stops the download with a clear error.
+- **Memory in use:** marked as past a server's memory only when the number shown is (`8.0 / 8 GB` is nearly full, not over), and the RAM in use never shows below zero.
+- **Model names as Ollama compares them:** the *In memory* badge, and unloading a model before deleting it, find `Qwen3:8B` as `qwen3:8b` and `llama3` as `llama3:latest`.
+- **Fleet overview:** a server that fails to answer one read keeps its last models on screen instead of an error.
+- **CPU only in the tuner:** with GPU layers at 0, the memory estimate compares the model with the server's RAM alone.
+
 ## What's New in v1.2.1
 
-- **VRAM and RAM per server:** two optional fields for each saved server, the GB of VRAM and of RAM it has. *In memory* and the fleet overview show the memory in use against them (`GPU 21.9 / 24 GB`), marked when it is nearly full or past it, and the tuner's memory estimate says whether a context fits in the VRAM, spills into system RAM (slower), or is more than the server has. These warnings show in expert mode too.
+- **VRAM and RAM per server:** two optional fields for each saved server, the GB of VRAM and of RAM it has. *In memory* and the fleet overview show the memory in use against them (`GPU 21.9 / 24 GB`), marked when it is nearly full or past it, and the tuner's memory estimate says whether a context fits in the VRAM, spills into system RAM (slower), or is more than the server has. These warnings show in expert mode too. With unified memory (Apple Silicon, APUs), fill in only one of the two, so the same memory isn't counted twice; on Apple Silicon, VRAM, since Ollama reports the models it runs on the GPU as in VRAM.
 - **Sizes in binary GB:** LlamaBarn now counts 1 GB as 1024³ bytes, like `nvidia-smi` and the VRAM and RAM a machine comes with. The memory in use, the estimates and the memory you set compare exactly, so enter the number on the box: `24` for a 24 GB graphics card, and a card 95 % full reads `22.8 / 24 GB`, nearly full, not past it. The Ollama CLI and Hugging Face count 10⁹ bytes to the GB, so their sizes are about 7 % larger: a model `ollama list` shows as 5.2 GB appears here as 4.8 GB.
 
 ## What's New in v1.2.0
@@ -151,6 +162,10 @@ Run `git pull` and `docker compose up -d`. Saved servers and settings carry over
 ### Upgrading from v1.2.0
 
 Run `git pull` and `docker compose up -d`. Saved servers carry over: a `connections.json` from an earlier version loads as it is, with no VRAM or RAM set until you edit a server, and an export from an earlier LlamaBarn imports the same way.
+
+### Upgrading from v1.2.1
+
+Run `git pull` and `docker compose up -d`. An existing `connections.json` becomes readable only by LlamaBarn's user the next time LlamaBarn saves it, such as when you add, edit or remove a server.
 
 ### `docker-compose.yml` Reference
 
@@ -255,7 +270,7 @@ LlamaBarn has no accounts or login. Run it on your LAN or a private VPN (WireGua
 - add servers, which makes the LlamaBarn host connect to any address they enter, including other services on your network;
 - send Wake-on-LAN packets.
 
-Don't forward port 11450 on your router. Note that a server URL with a user name and password (`http://user:pass@host:11434`) is stored as typed in `connections.json`, and an export file has it too: keep exports as private as that file.
+Don't forward port 11450 on your router. Note that a server URL with a user name and password (`http://user:pass@host:11434`) is stored as typed in `connections.json`, which LlamaBarn writes readable only by the user it runs as (mode 0600, like its `.bak`). An export file has it too: keep exports as private.
 
 The Hugging Face search is the only feature that has LlamaBarn itself reach the Internet: when you use it, the LlamaBarn host sends what you type to `huggingface.co`, with no account or token. Downloads go from Hugging Face to your Ollama server, as with any `ollama pull`.
 

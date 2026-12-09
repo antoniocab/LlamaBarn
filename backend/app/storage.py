@@ -19,11 +19,12 @@ class StoreError(Exception):
         self.reason = reason
 
 
-def write_json_atomically(path: Path, payload: Any) -> None:
+def write_json_atomically(path: Path, payload: Any, mode: int = 0o644) -> None:
     """Replace the file with `payload` as JSON: whoever reads it gets the old content or the new, never half.
 
     The text goes to a temporary file in the same folder, is flushed to disk,
-    and takes the file's place in a single rename. Raises StoreError.
+    gets the permissions `mode`, and takes the file's place in a single rename.
+    Raises StoreError.
     """
     text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     try:
@@ -34,7 +35,7 @@ def write_json_atomically(path: Path, payload: Any) -> None:
                 file.write(text)
                 file.flush()
                 os.fsync(file.fileno())
-            os.chmod(temporary, 0o644)
+            os.chmod(temporary, mode)
             os.replace(temporary, path)
         except BaseException:
             with contextlib.suppress(OSError):

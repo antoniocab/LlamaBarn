@@ -215,10 +215,13 @@ describe('memory', () => {
     expect(save).toHaveBeenCalledWith(expect.objectContaining({ vram_gb: 24, ram_gb: 63.5 }))
   })
 
-  it('says what they are for, in guided mode', () => {
+  it('says what they are for, in guided mode, and to fill in one with unified memory', () => {
     setup()
     expect(vramField()).toHaveAccessibleDescription(en['form.hint.memory'])
     expect(ramField()).toHaveAccessibleDescription(en['form.hint.memory'])
+    expect(en['form.hint.memory']).toMatch(
+      /With unified memory \(Apple Silicon, APUs\), fill in only one of the two, so the same memory isn’t counted twice\.$/,
+    )
   })
 
   it('points at a value that isn’t a number of GB, in expert mode too', async () => {
@@ -248,7 +251,8 @@ describe('memory', () => {
     expect(vramField()).toHaveValue('24')
     expect(ramField()).toHaveValue('63,5')
     expect(ramField()).toHaveAccessibleDescription(
-      'Para comparar la memoria en uso con la que tiene esta máquina y avisar si una longitud de contexto no cabe.',
+      'Para comparar la memoria en uso con la que tiene esta máquina y avisar si una longitud de contexto no cabe. ' +
+        'Con memoria unificada (Apple Silicon, APU), rellena solo uno de los dos, para no contar dos veces la misma memoria.',
     )
     await user.clear(vramField())
     await user.click(saveButton())

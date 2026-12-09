@@ -93,3 +93,23 @@ describe('Pull model', () => {
     expect(screen.getByRole('button', { name: 'Pull model' })).toBeDisabled()
   })
 })
+
+describe('the In memory badge', () => {
+  /** The row of one model, by its name as listed. */
+  const row = (name: string) => screen.getByText(name, { selector: 'th span' }).closest('tr')!
+
+  it('matches the names Ollama lists as loaded the way Ollama compares them', () => {
+    renderTable({
+      models: [localModel('qwen3:8b'), localModel('llama3:latest'), localModel('gemma3:4b')],
+      // As `ollama ps` may list them: another case, and no tag for :latest.
+      loaded: new Set(['Qwen3:8B', 'llama3']),
+      onLoad: vi.fn(),
+    })
+    expect(row('qwen3:8b')).toHaveTextContent('In memory')
+    expect(row('llama3:latest')).toHaveTextContent('In memory')
+    expect(row('gemma3:4b')).not.toHaveTextContent('In memory')
+    // A model already in memory can't be loaded again.
+    expect(screen.queryByRole('button', { name: 'Load qwen3:8b' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Load gemma3:4b' })).toBeInTheDocument()
+  })
+})

@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { FLEET_POLL_MS } from './components/FleetView'
 import en from './locales/en.json'
 import es from './locales/es.json'
-import { fakeBackend } from './test/backend'
+import { fakeBackend, reply } from './test/backend'
 import { gpu, laptop, localModel, runningModel, workstation } from './test/data'
 import { advance, renderApp } from './test/render'
 
@@ -144,6 +144,54 @@ describe('the overview of every server', () => {
     const laptopCard = card('Laptop')
     expect(await within(laptopCard).findByText('0.0 / 16 GB')).toBeInTheDocument()
     expect(within(laptopCard).queryByText('GPU', { selector: 'dt' })).not.toBeInTheDocument()
+  })
+
+  it('never shows less than nothing in RAM, though Ollama counts more in VRAM than in all', async () => {
+    const backend = fakeBackend([{ ...gpu, ram_gb: 16 }])
+    backend.server(gpu.id, {
+      models: [localModel('qwen3:8b')],
+      running: [runningModel('qwen3:8b', { size: 5_000_000_000, size_vram: 5_100_000_000, size_ram: 0 })],
+    })
+    await openFleet()
+    const ram = await within(card('GPU Server')).findByText('0.0 / 16 GB')
+    expect(ram.parentElement).toHaveTextContent('0 B of 16 GB')
+    expect(ram.parentElement).not.toHaveClass('text-alarm')
+  })
+
+  it('keeps what a card shows when a later read of its server fails', async () => {
+    vi.useFakeTimers()
+    const backend = threeServers()
+    let failing = true
+    // /api/ps as the fake answers it, but for GPU Server while `failing`.
+    backend.on('GET', '/api/ps', (call) => {
+      const id = call.query.connection_id ?? ''
+      if (failing && id === gpu.id) return reply(504, { detail: 'Ollama on GPU Server did not answer in time.' })
+      const { running } = backend.server(id)
+      return {
+        models: running,
+        total_size: running.reduce((sum, model) => sum + model.size, 0),
+        total_vram: running.reduce((sum, model) => sum + model.size_vram, 0),
+      }
+    })
+    localStorage.setItem(VIEW_KEY, 'fleet')
+    renderApp()
+    await advance()
+    // Nothing read yet: the card says why.
+    expect(
+      within(card('GPU Server')).getByText('Couldn’t read GPU Server: Ollama on GPU Server did not answer in time.'),
+    ).toBeInTheDocument()
+
+    failing = false
+    await advance(FLEET_POLL_MS)
+    expect(within(card('GPU Server')).getByText('qwen3:8b')).toBeInTheDocument()
+    expect(within(card('GPU Server')).getByText('2 models')).toBeInTheDocument()
+
+    failing = true
+    await advance(FLEET_POLL_MS)
+    expect(reads(backend, gpu.id)).toBe(3)
+    expect(within(card('GPU Server')).getByText('qwen3:8b')).toBeInTheDocument()
+    expect(within(card('GPU Server')).getByText('2 models')).toBeInTheDocument()
+    expect(within(card('GPU Server')).queryByText(/^Couldn’t read/)).not.toBeInTheDocument()
   })
 
   it('unloads a model from a card', async () => {

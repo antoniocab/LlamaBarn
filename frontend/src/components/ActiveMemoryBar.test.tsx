@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import type { RunningModels } from '../lib/api'
 import { I18nProvider } from '../lib/i18n'
@@ -86,6 +86,26 @@ describe('the memory in use', () => {
     expect(gpu).toHaveClass('text-[#ffb07a]')
     expect(gpu).not.toHaveClass('text-alarm')
     expect(gpu).toHaveTextContent('22.8 GB of 24 GB, nearly full')
+  })
+
+  it('is past the server’s memory only when the GB shown are: 8.0 / 8 GB is nearly full', () => {
+    const used = gb(8.04)
+    const model = runningModel('llama3.1:8b', { size: used, size_vram: used, size_ram: 0, vram_percent: 100 })
+    renderBar({ data: { models: [model], total_size: used, total_vram: used }, vramGb: 8 })
+    const gpu = within(total('GPU')).getByText('8.0 / 8 GB').parentElement!
+    expect(gpu).toHaveClass('text-[#ffb07a]')
+    expect(gpu).not.toHaveClass('text-alarm')
+    expect(gpu).toHaveTextContent('8.0 GB of 8 GB, nearly full')
+  })
+
+  it('never shows less than nothing in RAM, though Ollama counts more in VRAM than in all', () => {
+    const model = runningModel('qwen3:8b', { size: gb(5.2), size_vram: gb(5.3), size_ram: 0, vram_percent: 100 })
+    const data = { models: [model], total_size: gb(5.2), total_vram: gb(5.3) }
+    renderBar({ data })
+    expect(total('RAM')).toHaveTextContent(/^0 B$/)
+    cleanup()
+    renderBar({ data, ramGb: 64 })
+    expect(within(total('RAM')).getByText('0.0 / 64 GB')).toBeInTheDocument()
   })
 
   it('is compared only with what is set', () => {

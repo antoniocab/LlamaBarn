@@ -356,6 +356,20 @@ function connectionPath(id: string, rest = ''): string {
   return `/api/connections/${encodeURIComponent(id)}${rest}`
 }
 
+/** A download event's JSON; ApiError 502 `pull_unreadable` when it isn't an object. */
+function parsePullEvent(data: string): PullEvent {
+  let event: unknown
+  try {
+    event = JSON.parse(data)
+  } catch {
+    event = undefined
+  }
+  if (!isRecord(event)) {
+    throw new ApiError(502, 'Could not read the download progress LlamaBarn sent.', {}, { code: 'pull_unreadable' })
+  }
+  return event as PullEvent
+}
+
 /**
  * Download a model, calling `onEvent` for each progress event. Resolves when
  * Ollama reports success; rejects with ApiError on failure, or with an
@@ -372,13 +386,19 @@ async function pull(
     throw new ApiError(0, 'This browser cannot read streamed responses.', {}, { code: 'stream_unsupported' })
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
-  let buffer = ''
+  let buffer = '' // text not yet split into events, its line breaks all \n
+  let carriageReturn = false // the last chunk ended in \r: maybe half of a \r\n
   let succeeded = false
   try {
     for (;;) {
       const { value, done } = await reader.read()
-      if (done) break
-      buffer += value
+      // Server-sent event lines may end in \r\n, \n or \r alone (as a proxy may
+      // rewrite them). A \r closing a chunk waits for the next one, which may
+      // start with the \n of the same line break.
+      let text: string = (carriageReturn ? '\r' : '') + (value ?? '')
+      carriageReturn = !done && text.endsWith('\r')
+      if (carriageReturn) text = text.slice(0, -1)
+      buffer += text.replace(/\r\n?/g, '\n')
       let end: number
       while ((end = buffer.indexOf('\n\n')) !== -1) {
         const block = buffer.slice(0, end)
@@ -389,12 +409,17 @@ async function pull(
           .map((line) => line.slice(5).trim())
           .join('')
         if (!data) continue // heartbeat comment
-        const event = JSON.parse(data) as PullEvent
+        const event = parsePullEvent(data)
         if (event.error) throw new ApiError(502, event.error, {}, { code: event.code, params: event.params })
         if (event.status === 'success') succeeded = true
         onEvent(event)
       }
+      if (done) break
     }
+  } catch (error) {
+    // Stop reading: that closes the request, and the download in Ollama with it.
+    reader.cancel().catch(() => undefined)
+    throw error
   } finally {
     reader.releaseLock()
   }

@@ -36,6 +36,10 @@ NAME_MAX = 40
 URL_MAX = 2048
 DEFAULT_PORTS = {"http": 80, "https": 443}
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
+# connections.json and its .bak: a server URL can hold a user and password
+# (http://user:pass@host:11434), so only the user LlamaBarn runs as may read them.
+PRIVATE_MODE = 0o600
+
 # The most VRAM or RAM a server can be given, in GB.
 MEMORY_GB_MAX = 4096
 # GB written as text: digits, and at most two decimals after a point or a comma.
@@ -397,6 +401,8 @@ class ConnectionStore:
             if changed:
                 with contextlib.suppress(OSError):
                     shutil.copyfile(self.path, self._backup_path)
+                    with contextlib.suppress(OSError):
+                        os.chmod(self._backup_path, PRIVATE_MODE)
                     logger.warning("Kept the original file as %s", self._backup_path)
                 try:
                     self._write(items)
@@ -543,7 +549,9 @@ class ConnectionStore:
         except OSError as exc:
             logger.error("Cannot use %s (%s) nor move it aside: %s", self.path, reason, exc)
             return
+        with contextlib.suppress(OSError):
+            os.chmod(self._backup_path, PRIVATE_MODE)
         logger.error("Cannot use %s: %s. Moved it to %s and started with no connections.", self.path, reason, self._backup_path)
 
     def _write(self, items: list[Connection]) -> None:
-        write_json_atomically(self.path, {"connections": [item.model_dump() for item in items]})
+        write_json_atomically(self.path, {"connections": [item.model_dump() for item in items]}, mode=PRIVATE_MODE)

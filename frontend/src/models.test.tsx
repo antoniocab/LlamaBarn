@@ -243,6 +243,41 @@ describe('replacing a model that is in memory', () => {
   })
 })
 
+describe('deleting a model that is in memory', () => {
+  const deleteDialog = () => screen.getByRole('dialog', { name: 'Delete qwen3:8b from GPU Server?' })
+
+  it('unloads it first, by the name Ollama lists it under in memory', async () => {
+    const backend = fakeBackend([gpu])
+    // In memory under other letters than on disk: Ollama takes both as the same model.
+    backend.server(gpu.id, { models: [localModel('qwen3:8b')], running: [runningModel('Qwen3:8B')] })
+    const { user } = renderApp()
+    await within(await screen.findByRole('region', { name: 'In memory' })).findByText('Qwen3:8B')
+    await user.click(screen.getByRole('button', { name: 'Delete qwen3:8b' }))
+    expect(deleteDialog()).toHaveTextContent('It is unloaded from memory first.')
+    await user.click(within(deleteDialog()).getByRole('button', { name: 'Delete' }))
+    expect(await notification('Deleted qwen3:8b from GPU Server')).toBeVisible()
+
+    const unload = backend.calls.findIndex((call) => call.path === '/api/unload')
+    const remove = backend.calls.findIndex((call) => call.method === 'DELETE' && call.path === '/api/models')
+    expect(unload).toBeGreaterThan(-1)
+    expect(remove).toBeGreaterThan(unload)
+    expect(backend.calls[unload]).toMatchObject({ query: { connection_id: 'gpu' }, body: { model: 'Qwen3:8B' } })
+    expect(backend.calls[remove]).toMatchObject({ body: { model: 'qwen3:8b' } })
+  })
+
+  it('unloads nothing when it isn’t in memory', async () => {
+    const backend = fakeBackend([gpu])
+    backend.server(gpu.id, { models: [localModel('qwen3:8b')], running: [runningModel('gemma3:4b')] })
+    const { user } = renderApp()
+    await within(await screen.findByRole('region', { name: 'In memory' })).findByText('gemma3:4b')
+    await user.click(screen.getByRole('button', { name: 'Delete qwen3:8b' }))
+    expect(deleteDialog()).not.toHaveTextContent('It is unloaded from memory first.')
+    await user.click(within(deleteDialog()).getByRole('button', { name: 'Delete' }))
+    expect(await notification('Deleted qwen3:8b from GPU Server')).toBeVisible()
+    expect(backend.count('POST', '/api/unload')).toBe(0)
+  })
+})
+
 describe('looking at the memory again after an unload', () => {
   /** How many times the app asked the GPU server what it has in memory. */
   const gpuReads = (backend: FakeBackend) =>

@@ -54,7 +54,20 @@ describe('memory in use, against what a server has', () => {
     expect(memoryFill(21.5 * GB, 24)).toBe('ok')
     expect(memoryFill(21.7 * GB, 24)).toBe('nearly')
     expect(memoryFill(24 * GB, 24)).toBe('nearly')
-    expect(memoryFill(24 * GB + 1, 24)).toBe('over')
+    expect(memoryFill(24.1 * GB, 24)).toBe('over')
+  })
+
+  it('is over only when the GB shown, to one decimal, are more than the server’s', () => {
+    // Shown as 24.0 / 24 GB and 8.0 / 8 GB: full, not past it.
+    expect(memoryFill(24 * GB + 1, 24)).toBe('nearly')
+    expect(memoryFill(8.04 * GB, 8)).toBe('nearly')
+    // Shown as 8.1 / 8 GB.
+    expect(memoryFill(8.06 * GB, 8)).toBe('over')
+    expect(memoryFill(7.5 * GB, 7.4)).toBe('over')
+  })
+
+  it('counts nothing in use when the amount comes out below zero', () => {
+    expect(memoryFill(-2 * GB, 8)).toBe('ok')
   })
 
   it('takes the server’s GB as binary: a 24 GB GPU 95 % full is nearly full, not over', () => {
@@ -89,5 +102,22 @@ describe('where a model fits on a server', () => {
 
   it('in its RAM, when only RAM is known', () => {
     expect(memoryFit(8 * GB, null, 8)).toBe('ram')
+  })
+
+  describe('with no layers on the GPU (num_gpu 0)', () => {
+    it('in its RAM, whatever VRAM the server has', () => {
+      expect(memoryFit(12 * GB, 24, 32, true)).toBe('ram')
+      expect(memoryFit(32 * GB, null, 32, true)).toBe('ram')
+    })
+
+    it('over, past the RAM, though VRAM and RAM together would hold it', () => {
+      expect(memoryFit(40 * GB, 24, 32, true)).toBe('over')
+      expect(memoryFit(32 * GB + 1, null, 32, true)).toBe('over')
+    })
+
+    it('nowhere to say without the server’s RAM, never in VRAM or spilling', () => {
+      expect(memoryFit(12 * GB, 24, null, true)).toBeNull()
+      expect(memoryFit(40 * GB, 24, null, true)).toBeNull()
+    })
   })
 })

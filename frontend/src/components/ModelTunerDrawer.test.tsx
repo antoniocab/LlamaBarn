@@ -415,6 +415,53 @@ describe('the estimate against the server’s memory', () => {
     expect(estimate()).not.toHaveTextContent('More than')
   })
 
+  describe('with 0 GPU layers, where the model runs from RAM alone', () => {
+    const gpuLayers = () => screen.getByLabelText(en['param.num_gpu'])
+    const TOO_BIG_RAM =
+      'More than the 16 GB of RAM set for GPU Server, the only memory it uses with 0 GPU layers: it probably can’t be loaded.'
+
+    it('compares with the RAM, though the VRAM would hold it', async () => {
+      const { user } = await openTuner({ memory: { vram_gb: 24, ram_gb: 16 } })
+      await user.click(screen.getByRole('button', { name: '32K' }))
+      expect(estimate()).toHaveTextContent('Fits in the 24 GB of VRAM on GPU Server.')
+
+      await user.type(gpuLayers(), '0')
+      expect(estimate()).toHaveTextContent('Fits in the 16 GB of RAM set for GPU Server.')
+      expect(estimate()).not.toHaveTextContent('VRAM')
+    })
+
+    it('warns when the RAM can’t hold it, though VRAM and RAM together could', async () => {
+      const { user } = await openTuner({ memory: { vram_gb: 24, ram_gb: 16 } })
+      await user.type(gpuLayers(), '0')
+      await user.click(screen.getByRole('button', { name: '128K' }))
+      expect(estimate()).toHaveTextContent(TOO_BIG_RAM)
+      expect(estimate()).not.toHaveTextContent('Ollama will move layers')
+      expect(screen.getByLabelText('Context length')).toHaveAccessibleDescription(expect.stringContaining(TOO_BIG_RAM))
+
+      // Back to automatic: its 22.8 GB fit in the VRAM.
+      await user.clear(gpuLayers())
+      expect(estimate()).toHaveTextContent('Fits in the 24 GB of VRAM on GPU Server.')
+    })
+
+    it('says nothing without the server’s RAM: not that it fits in the VRAM, nor that it spills', async () => {
+      const { user } = await openTuner({ memory: { vram_gb: 8 } })
+      await user.type(gpuLayers(), '0')
+      await user.click(screen.getByRole('button', { name: '8K' }))
+      expect(estimate()).not.toHaveTextContent('Fits in')
+      await user.click(screen.getByRole('button', { name: '128K' }))
+      expect(estimate()).not.toHaveTextContent('More than')
+    })
+
+    it('in Spanish', async () => {
+      const { user } = await openTuner({ locale: 'es', memory: { vram_gb: 24, ram_gb: 16 } })
+      await user.type(screen.getByLabelText(es['param.num_gpu']), '0')
+      await user.click(screen.getByRole('button', { name: '128K' }))
+      expect(screen.getByRole('group', { name: 'Memoria estimada' })).toHaveTextContent(
+        'Supera los 16 GB de RAM configurados para GPU Server, la única memoria que usa con 0 capas en GPU: probablemente no podrá cargarse.',
+      )
+    })
+  })
+
   it('in Spanish', async () => {
     const { user } = await openTuner({ locale: 'es', memory: { vram_gb: 7.5, ram_gb: 32 } })
     const estimate = () => screen.getByRole('group', { name: 'Memoria estimada' })

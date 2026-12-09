@@ -464,6 +464,17 @@ def test_files_are_written_whole(tmp_path: Path) -> None:
     assert [p.name for p in path.parent.iterdir()] == ["benchmarks.json"]
 
 
+def test_files_can_be_written_for_their_owner_only(tmp_path: Path) -> None:
+    path = tmp_path / "connections.json"
+    path.write_text("{}")
+    os.chmod(path, 0o644)
+
+    write_json_atomically(path, {"connections": []}, mode=0o600)
+
+    assert json.loads(path.read_text(encoding="utf-8")) == {"connections": []}
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
 def test_a_failed_write_leaves_the_old_file_and_no_leftovers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "benchmarks.json"
     write_json_atomically(path, {"benchmarks": ["old"]})

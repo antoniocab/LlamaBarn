@@ -269,6 +269,8 @@ export function NodeView({
   )
 
   const loaded = new Set(running?.data.models.map((model) => model.name))
+  /** The model in memory with this name, as Ollama compares names (Qwen3:8B is qwen3:8b). */
+  const inMemory = (name: string) => running?.data.models.find((model) => sameModel(model.name, name))
 
   const without = (all: ReadonlySet<string>, name: string) => {
     const next = new Set(all)
@@ -397,7 +399,7 @@ export function NodeView({
    * until Ollama unloads it: unload it now. Resolves to whether it was.
    */
   const unloadReplaced = async (name: string): Promise<boolean> => {
-    const stale = running?.data.models.find((model) => sameModel(model.name, name))
+    const stale = inMemory(name)
     if (!stale) return false
     setUnloading((all) => new Set(all).add(stale.name))
     const unloaded = await api.unload(id, stale.name).then(
@@ -458,8 +460,10 @@ export function NodeView({
     setDeleteBusy(true)
     setDeleteError(null)
     try {
-      // Like `ollama rm`: a model still in memory is unloaded first.
-      if (loaded.has(name)) await api.unload(id, name).catch(() => undefined)
+      // Like `ollama rm`: a model still in memory is unloaded first, by the
+      // name Ollama lists it under.
+      const resident = inMemory(name)
+      if (resident) await api.unload(id, resident.name).catch(() => undefined)
       await api.remove(id, name)
       setDeleteOpen(false)
       notify('success', t('toast.deleted', { model: name, server: connection.name }))
@@ -578,7 +582,7 @@ export function NodeView({
               server: connection.name,
               size: <span className="font-mono text-ink">{format.bytes(deleting.size)}</span>,
             })}{' '}
-            {loaded.has(deleting.name) && `${t('delete.unload_first')} `}
+            {inMemory(deleting.name) && `${t('delete.unload_first')} `}
             {t('delete.again')}
           </p>
         )}
