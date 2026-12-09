@@ -6,6 +6,7 @@ import { useExpertMode } from '../lib/expertMode'
 import { useI18n } from '../lib/i18n'
 import { usePolling } from '../lib/usePolling'
 import type { WakeState } from '../lib/useWake'
+import { MemoryAmount } from './ActiveMemoryBar'
 import { AlertIcon, ArrowRightIcon, EjectIcon, PowerIcon, RefreshIcon } from './icons'
 import { ColorDot, nodeHealth, StatusBadge } from './NodeIdentity'
 import { useToast } from './Toasts'
@@ -279,7 +280,12 @@ function OnlineDetails({ connection, status, data, unloading, onUnload }: Online
       ) : (
         <>
           <div>
-            <h4 className="text-xs font-medium text-hay">{t('memory.title')}</h4>
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+              <h4 className="text-xs font-medium text-hay">{t('memory.title')}</h4>
+              {data.running && data.running.models.length > 0 && (
+                <Capacity connection={connection} running={data.running} />
+              )}
+            </div>
             {data.running && data.running.models.length > 0 ? (
               <ul className="mt-1.5 space-y-2">
                 {data.running.models.map((model) => {
@@ -335,6 +341,33 @@ function OnlineDetails({ connection, status, data, unloading, onUnload }: Online
         </>
       )}
     </div>
+  )
+}
+
+/** The memory in use against what the server has, for each of VRAM and RAM that is set. */
+function Capacity({ connection, running }: { connection: Connection; running: RunningModels }) {
+  const { t } = useI18n()
+  const { vram_gb: vram, ram_gb: ram } = connection
+  if (!vram && !ram) return null
+  return (
+    <dl className="flex flex-wrap gap-x-3 text-[0.6875rem]">
+      {vram ? (
+        <div className="flex gap-1">
+          <dt className="text-hay">{t('memory.gpu')}</dt>
+          <dd className="font-mono text-ink">
+            <MemoryAmount bytes={running.total_vram} capacityGb={vram} />
+          </dd>
+        </div>
+      ) : null}
+      {ram ? (
+        <div className="flex gap-1">
+          <dt className="text-hay">{t('memory.ram')}</dt>
+          <dd className="font-mono text-ink">
+            <MemoryAmount bytes={running.total_size - running.total_vram} capacityGb={ram} />
+          </dd>
+        </div>
+      ) : null}
+    </dl>
   )
 }
 

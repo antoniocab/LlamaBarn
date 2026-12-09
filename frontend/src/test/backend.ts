@@ -89,7 +89,7 @@ function normalizeMac(mac: string | null): string | null {
 }
 
 /** The version the app reports, as backend/app/__init__.py has it. */
-export const APP_VERSION = '1.2.0'
+export const APP_VERSION = '1.2.1'
 
 /** Error answers as the API gives them: English, and a code with its values for translations. */
 function problem(detail: string, code: string, params: Record<string, unknown> = {}) {
@@ -115,6 +115,11 @@ function refused(connection: Connection) {
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
+}
+
+/** GB as an export file has them (numbers), as the form would show them. */
+function gb(value: unknown): string {
+  return typeof value === 'number' ? String(value) : text(value)
 }
 
 /**
@@ -254,6 +259,8 @@ export function fakeBackend(saved: Connection[] = []) {
         chat_url: text(record.chat_url),
         mac_address: text(record.mac_address),
         wol_broadcast: text(record.wol_broadcast),
+        vram_gb: gb(record.vram_gb),
+        ram_gb: gb(record.ram_gb),
       }
       const found = validateConnection(values, connections)
       const fields = Object.entries(found)

@@ -18,18 +18,18 @@
 If you already interact with your local models through coding agents, IDEs, or APIs, you don't need a massive chat suite just to bump `num_ctx` to 32K, download a GGUF from Hugging Face, or free up your VRAM. **LlamaBarn** gives you a single, fast dashboard to manage your Ollama servers without touching a `Modelfile`.
 
 <p align="center">
-  <img src="docs/screenshots/dashboard.png" alt="The LlamaBarn dashboard for GPU Server: the models in memory with their GPU and RAM use, one of them pinned in VRAM, above the installed models with the speed of their last benchmark" width="1280">
+  <img src="docs/screenshots/dashboard.png" alt="The LlamaBarn dashboard for GPU Server: 22.8 of its 24 GB of VRAM in use, marked as nearly full, and 1.6 of its 64 GB of RAM; the models in memory with their GPU and RAM use, one of them pinned in VRAM, above the installed models with the speed of their last benchmark" width="1280">
 </p>
 
 ## Features
 
 - **All Your Ollama Servers in One Place:** Add every machine on your LAN or VPN from the web UI—a short welcome wizard sets up the first one. Each server has a name and a color, shows whether it is online, and every pull, change, or delete names the server it acts on.
 - **Fleet Overview:** *All servers*, at the top of the server menu, shows every server side by side: whether it is online, its Ollama version, the models it has in memory with their GPU / RAM split and an **Unload** button, how many models it has, and the disk they take. A server that doesn't answer says why, with **Retry** and, if it has a MAC address, **Wake Server**. **Open** goes to its full page.
-- **Live VRAM / RAM Monitor:** See loaded models in real time (`/api/ps`), inspect their GPU vs. CPU memory split, check remaining `keep_alive` timers, and unload models from VRAM in one click. **Pin in VRAM** keeps a loaded model in memory until you unload it (`keep_alive: -1`).
+- **Live VRAM / RAM Monitor:** See loaded models in real time (`/api/ps`), inspect their GPU vs. CPU memory split, check remaining `keep_alive` timers, and unload models from VRAM in one click. **Pin in VRAM** keeps a loaded model in memory until you unload it (`keep_alive: -1`). Give a server its VRAM and RAM (optional) to see the memory in use against them, here and in the fleet overview, marked when it is nearly full or past it.
 - **Load Ahead of Time:** Put a model in memory before you need it, for 5 minutes, 30 minutes, an hour, or until you unload it, so the first request doesn't wait for it to load.
 - **One-Click Benchmark:** Measure a model's generation speed (tok/s), prompt processing speed, and load time with a short fixed prompt. The last result of each model is kept per server and shows as a badge in the model list.
 - **Visual Parameter Tuner (No Modelfiles):** Adjust `num_ctx`, `temperature`, `top_p`, `top_k`, `min_p`, `repeat_penalty`, `num_gpu`, and `system` prompts with sliders and save new variants directly via Ollama's native API. Each setting explains what it does, with VRAM warnings for `num_ctx` and `num_gpu`. Clear the system prompt to save a variant without one; replacing a model that is loaded unloads it, so its next use gets the new settings.
-- **Memory Estimate as You Tune:** The tuner shows how many layers the model has next to `num_gpu`, and under `num_ctx` a live estimate of the memory its KV cache takes at that context length (FP16), added to the model's size on disk. It is approximate: Ollama also needs some working buffers.
+- **Memory Estimate as You Tune:** The tuner shows how many layers the model has next to `num_gpu`, and under `num_ctx` a live estimate of the memory its KV cache takes at that context length (FP16), added to the model's size on disk. It is approximate: Ollama also needs some working buffers. With the server's VRAM and RAM set, it also says whether that fits in the VRAM, goes past it so Ollama moves layers to system RAM (slower), or is more than VRAM and RAM together.
 - **Presets, Built-in and Your Own:** Apply ready-to-use profiles (*Coding*, *Reasoning*, *Compact / Fast*) to any installed model in seconds, or save the tuner's current settings and system prompt as a preset of your own, with a name and an optional description. Saved presets work for every model on every server, and can be deleted; the built-in ones stay.
 - **Modelfile & Template, Read-Only:** The tuner shows the Modelfile and the prompt template Ollama keeps for the model, each with a **Copy** button—also when LlamaBarn is opened over plain HTTP on your network.
 - **Duplicate a Model:** Save a model under a second name, for instance to tune the copy and keep the original as it is. Ollama only adds a name that points at the same files, so it is instant and takes no extra disk space.
@@ -45,11 +45,11 @@ If you already interact with your local models through coding agents, IDEs, or A
 - **Single Lightweight Container:** One Docker image serving both the FastAPI proxy and the static React UI—saved servers, benchmarks and presets live in small JSON files, zero external databases required.
 
 <p align="center">
-  <img src="docs/screenshots/fleet.png" alt="All servers: GPU Server and Laptop online, each with the models it has in memory, their share on the GPU and an Unload button, and Workstation offline (connection refused) with Wake Server and Retry" width="1280">
+  <img src="docs/screenshots/fleet.png" alt="All servers: GPU Server and Laptop online, each with its memory in use against the VRAM and RAM set for it (22.8 of GPU Server's 24 GB of VRAM, marked as nearly full) and the models it has in memory, their share on the GPU and an Unload button, and Workstation offline (connection refused) with Wake Server and Retry" width="1280">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/tuner.png" alt="The tuner for qwen3:32b with the Coding preset applied: the built-in presets and two saved ones, a 32K context with its VRAM warning, and the estimated memory: 20.2 GB on disk plus 8.6 GB of KV cache" width="380">
+  <img src="docs/screenshots/tuner.png" alt="The tuner for qwen3:32b with the Coding preset applied: the built-in presets and two saved ones, a 32K context with its VRAM warning, and the estimated memory: 18.8 GB on disk plus 8.0 GB of KV cache, 26.8 GB, more than the 24 GB of VRAM on GPU Server, so Ollama will move layers to system RAM" width="380">
   <img src="docs/screenshots/modelfile.png" alt="The Modelfile and the prompt template of qwen3:32b in the tuner, read-only, each with a Copy button" width="380">
 </p>
 
@@ -58,13 +58,18 @@ If you already interact with your local models through coding agents, IDEs, or A
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/pull.png" alt="A pull of hf.co/unsloth/Qwen3-8B-GGUF:Q4_K_M to GPU Server at 10 percent: 523 MB of 5.0 GB at 82.1 MB/s, about 55 seconds left" width="608">
+  <img src="docs/screenshots/pull.png" alt="A pull of hf.co/unsloth/Qwen3-8B-GGUF:Q4_K_M to GPU Server at 10 percent: 490 MB of 4.7 GB at 82.1 MB/s, about 52 seconds left" width="608">
 </p>
 
 <p align="center">
   <img src="docs/screenshots/benchmark.png" alt="The last benchmark of qwen3:32b on GPU Server: 38.6 tok/s generating, 612 tok/s reading the prompt, and a 21 ms load time, as it was already in memory" width="358">
   <img src="docs/screenshots/palette.png" alt="The command palette: the servers with their status, actions such as pulling a model or switching to Spanish, and the models on GPU Server" width="402">
 </p>
+
+## What's New in v1.2.1
+
+- **VRAM and RAM per server:** two optional fields for each saved server, the GB of VRAM and of RAM it has. *In memory* and the fleet overview show the memory in use against them (`GPU 21.9 / 24 GB`), marked when it is nearly full or past it, and the tuner's memory estimate says whether a context fits in the VRAM, spills into system RAM (slower), or is more than the server has. These warnings show in expert mode too.
+- **Sizes in binary GB:** LlamaBarn now counts 1 GB as 1024³ bytes, like `nvidia-smi` and the VRAM and RAM a machine comes with. The memory in use, the estimates and the memory you set compare exactly, so enter the number on the box: `24` for a 24 GB graphics card, and a card 95 % full reads `22.8 / 24 GB`, nearly full, not past it. The Ollama CLI and Hugging Face count 10⁹ bytes to the GB, so their sizes are about 7 % larger: a model `ollama list` shows as 5.2 GB appears here as 4.8 GB.
 
 ## What's New in v1.2.0
 
@@ -113,10 +118,10 @@ To keep the tool fast, focused, and easy to maintain, LlamaBarn intentionally ex
    docker compose up -d --build
    ```
 
-3. Open `http://localhost:11450` in your browser. With no server saved yet, a short wizard asks for the first one: a name, its URL (e.g. `http://192.168.1.50:11434`), a color, and optionally a chat URL and Wake-on-LAN details. **Test Connection** checks it before you save.
+3. Open `http://localhost:11450` in your browser. With no server saved yet, a short wizard asks for the first one: a name, its URL (e.g. `http://192.168.1.50:11434`), a color, and optionally a chat URL, the GB of VRAM and RAM the machine has, and Wake-on-LAN details. **Test Connection** checks it before you save.
 
 <p align="center">
-  <img src="docs/screenshots/welcome.png" alt="The welcome wizard: a server named GPU Server at http://192.168.1.50:11434 after a successful connection test, the accent colors, the chat URL, the collapsed Wake-on-LAN settings, and a link to import the servers of another LlamaBarn" width="420">
+  <img src="docs/screenshots/welcome.png" alt="The welcome wizard: a server named GPU Server at http://192.168.1.50:11434 after a successful connection test, the accent colors, the chat URL, 24 GB of VRAM and 64 GB of RAM, the collapsed Wake-on-LAN settings, and a link to import the servers of another LlamaBarn" width="420">
 </p>
 
 Add more servers later from the server menu at the top (**Add Connection**), where each one can also be edited or removed. They are saved in `./data/connections.json`, which the compose file mounts, so they survive rebuilds and upgrades.
@@ -142,6 +147,10 @@ Run `git pull` and `docker compose up -d` as usual; the image is rebuilt. v1.1 k
 ### Upgrading from v1.1
 
 Run `git pull` and `docker compose up -d`. Saved servers and settings carry over unchanged. The interface now starts in your browser's language (English or Spanish). With `network_mode: host`, where `host.docker.internal` doesn't exist, the wizard now offers `http://localhost:11434` for an Ollama on the same machine. Benchmark results are saved next to the servers, in `./data/benchmarks.json`, created by the first benchmark, and presets you save go to `./data/presets.json`, created with the first one.
+
+### Upgrading from v1.2.0
+
+Run `git pull` and `docker compose up -d`. Saved servers carry over: a `connections.json` from an earlier version loads as it is, with no VRAM or RAM set until you edit a server, and an export from an earlier LlamaBarn imports the same way.
 
 ### `docker-compose.yml` Reference
 
@@ -183,7 +192,7 @@ services:
 | `DATA_DIR` | `/data` in the image, `./data` in a checkout | Folder of `connections.json`, the saved servers, `benchmarks.json`, the last benchmark of each model, and `presets.json`, the presets you saved. |
 | `PORT` | `11450` | Port exposed by the LlamaBarn web server. |
 
-Everything else (servers, colors, chat URLs, Wake-on-LAN details, presets) is set up in the web UI. `connections.json` and `presets.json` are plain JSON: back them up with the rest of your files, or edit them while LlamaBarn is stopped. If LlamaBarn can't use one of them, or some of its entries, it keeps the original as `connections.json.bak` or `presets.json.bak` and says so in its log. `benchmarks.json` only keeps results, and LlamaBarn makes a new one if it is deleted. Removing a server removes its benchmarks, and deleting a model, saving over it from the tuner, or duplicating another model onto its name removes the model's.
+Everything else (servers, colors, chat URLs, VRAM and RAM, Wake-on-LAN details, presets) is set up in the web UI. `connections.json` and `presets.json` are plain JSON: back them up with the rest of your files, or edit them while LlamaBarn is stopped. If LlamaBarn can't use one of them, or some of its entries, it keeps the original as `connections.json.bak` or `presets.json.bak` and says so in its log. `benchmarks.json` only keeps results, and LlamaBarn makes a new one if it is deleted. Removing a server removes its benchmarks, and deleting a model, saving over it from the tuner, or duplicating another model onto its name removes the model's.
 
 ## Wake-on-LAN
 
@@ -203,7 +212,7 @@ The packet is a broadcast, so LlamaBarn has to be on the same network as the mac
 
 LlamaBarn starts in guided mode. Each setting in the tuner says what it does and which values are typical, and has a *Learn more* section that explains it with everyday examples: what the context length holds, how temperature, Top P, Top K and Min P pick the next word, when a repeat penalty helps, what GPU layers do, and what a system prompt is for. The memory monitor explains the GPU / RAM split, `keep_alive` and pinning, the model list explains quantization (Q4_K_M vs. Q8_0), a benchmark says what each speed measures, the pull dialog explains tags and `hf.co/` names and which quantization to start with, and the fleet overview, the Duplicate dialog, the preset form, the Modelfile viewer and the command palette say what they do.
 
-Turn on **Expert mode** in the top bar to hide those explanations, the *Learn more* sections and the secondary hints. Warnings and errors always show: a value or name that can't be used, a server already saved, a variant that replaces a model, a context longer than the one the model was trained on. The choice is remembered in the browser.
+Turn on **Expert mode** in the top bar to hide those explanations, the *Learn more* sections and the secondary hints. Warnings and errors always show: a value or name that can't be used, a server already saved, a variant that replaces a model, a context longer than the one the model was trained on, or one that takes more memory than the VRAM set for the server, or than its VRAM and RAM together. The choice is remembered in the browser.
 
 ## Languages
 
@@ -233,6 +242,7 @@ The REST API behind the interface is documented at `http://localhost:11450/api/d
 - `POST /api/models/show?connection_id=…` with `{"model": "qwen3:8b"}` answers with the model's details, its `modelfile` and its prompt `template` included.
 - `POST /api/models/copy?connection_id=…` with `{"source": "qwen3:8b", "destination": "qwen3:8b-copy"}` saves a model under a second name (Ollama's `/api/copy`). A model that already has that name is replaced; the model's own name is refused.
 - `GET /api/presets` lists the presets you saved. `POST /api/presets` with `{"name": "Long context", "description": "For big repos", "parameters": {"num_ctx": 32768, "temperature": 0.6}, "system": null}` saves one, `PUT /api/presets/{id}` changes it, and `DELETE /api/presets/{id}` removes it. Names are unique, ignoring case; `system: null` leaves the model's system prompt as it is.
+- `POST /api/connections` and `PUT /api/connections/{id}` take `vram_gb` and `ram_gb`, optional: a number of GB (1 GB = 1024³ bytes) from 0.1 to 4096, kept to one decimal, or `null`.
 - `GET /api/connections/export` downloads the saved servers; `POST /api/connections/import` with `{"connections": [...]}` adds them, and answers with the servers `imported` and the entries `skipped`, with the reason for each.
 
 Errors answer with `detail`, in English, and with a `code` and its `params` for programs that need to tell them apart.

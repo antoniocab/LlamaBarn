@@ -2,6 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createI18n, detectLocale, I18nProvider, LOCALE_KEY, useI18n, type TextKey } from './i18n'
+import { GB, MB, TB } from './memory'
 
 /** The languages the browser asks for, most preferred first. */
 function browserLanguages(languages: string[]) {
@@ -147,10 +148,26 @@ describe('formats', () => {
   const en = createI18n('en').format
   const es = createI18n('es').format
 
-  it('sizes', () => {
-    expect(en.bytes(5_200_000_000)).toBe('5.2 GB')
-    expect(es.bytes(5_200_000_000)).toBe('5,2 GB')
-    expect(es.rate(12_500_000)).toBe('12,5 MB/s')
+  it('sizes, in binary units, like the memory of a machine', () => {
+    expect(en.bytes(5 * GB)).toBe('5.0 GB')
+    // What the Ollama CLI and Hugging Face call 5.2 GB, counting 10⁹ bytes to the GB.
+    expect(en.bytes(5_200_000_000)).toBe('4.8 GB')
+    expect(es.bytes(5_200_000_000)).toBe('4,8 GB')
+    expect(en.bytes(120 * GB)).toBe('120 GB')
+    expect(en.bytes(1.5 * TB)).toBe('1.50 TB')
+    expect(en.bytes(274_000_000)).toBe('261 MB')
+    expect(en.bytes(1024)).toBe('1 KB')
+    expect(en.bytes(1023)).toBe('1,023 B')
+    expect(es.rate(12.5 * MB)).toBe('12,5 MB/s')
+    expect(en.rate(150 * MB)).toBe('150 MB/s')
+  })
+
+  it('memory in use against a server’s, in the same GB', () => {
+    // A 24 GB GPU 95 % full: 22.8 of its 24 GB, where decimal GB would make it 24.5.
+    expect(en.usage(0.95 * 24 * GB, 24)).toBe('22.8 / 24 GB')
+    expect(es.usage(0.95 * 24 * GB, 24)).toBe('22,8 / 24 GB')
+    expect(en.usage(24 * GB, 24)).toBe('24.0 / 24 GB')
+    expect(es.gigabytes(7.5)).toBe('7,5 GB')
   })
 
   it('how long ago', () => {

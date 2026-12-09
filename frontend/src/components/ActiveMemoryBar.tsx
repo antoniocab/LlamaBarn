@@ -3,7 +3,8 @@ import type { RunningModel, RunningModels } from '../lib/api'
 import { useExpertMode } from '../lib/expertMode'
 import { formatClock } from '../lib/format'
 import { useI18n } from '../lib/i18n'
-import { EjectIcon, PinIcon, SpinnerIcon } from './icons'
+import { memoryFill, type Fill } from '../lib/memory'
+import { AlertIcon, EjectIcon, PinIcon, SpinnerIcon } from './icons'
 import { LearnMore } from './LearnMore'
 import { buttonClass } from './ui'
 
@@ -16,6 +17,9 @@ export interface RunningSnapshot {
 interface ActiveMemoryBarProps {
   /** null until the server first answers */
   running: RunningSnapshot | null
+  /** GB of VRAM and of RAM set for the server, to show the memory in use against. */
+  vramGb?: number | null
+  ramGb?: number | null
   unloading: ReadonlySet<string>
   /** Models being pinned from here. */
   pinning?: ReadonlySet<string>
@@ -27,7 +31,15 @@ interface ActiveMemoryBarProps {
 const NONE: ReadonlySet<string> = new Set()
 
 /** Models loaded in memory right now, refreshed by the caller every few seconds. */
-export function ActiveMemoryBar({ running, unloading, pinning = NONE, onUnload, onPin }: ActiveMemoryBarProps) {
+export function ActiveMemoryBar({
+  running,
+  vramGb = null,
+  ramGb = null,
+  unloading,
+  pinning = NONE,
+  onUnload,
+  onPin,
+}: ActiveMemoryBarProps) {
   const { t } = useI18n()
   const { expert } = useExpertMode()
   const models = running?.data.models ?? []
@@ -48,7 +60,7 @@ export function ActiveMemoryBar({ running, unloading, pinning = NONE, onUnload, 
         <h2 id="memory-title" tabIndex={-1} className="text-base font-semibold text-ink focus:outline-none">
           {t('memory.title')}
         </h2>
-        {running && models.length > 0 && <Totals data={running.data} />}
+        {running && models.length > 0 && <Totals data={running.data} vramGb={vramGb} ramGb={ramGb} />}
       </div>
 
       {!running ? (
@@ -84,24 +96,48 @@ function Notice({ children }: { children: ReactNode }) {
   return <p className="mt-3 rounded-xl border border-dashed border-rail-strong px-4 py-5 text-hay">{children}</p>
 }
 
-function Totals({ data }: { data: RunningModels }) {
+function Totals({ data, vramGb, ramGb }: { data: RunningModels; vramGb: number | null; ramGb: number | null }) {
   const { t, format } = useI18n()
-  const ram = data.total_size - data.total_vram
   return (
     <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm">
       <div className="flex gap-1.5">
         <dt className="text-hay">{t('memory.gpu')}</dt>
-        <dd className="font-mono text-ink">{format.bytes(data.total_vram)}</dd>
+        <dd className="font-mono text-ink">
+          <MemoryAmount bytes={data.total_vram} capacityGb={vramGb} />
+        </dd>
       </div>
       <div className="flex gap-1.5">
         <dt className="text-hay">{t('memory.ram')}</dt>
-        <dd className="font-mono text-ink">{format.bytes(ram)}</dd>
+        <dd className="font-mono text-ink">
+          <MemoryAmount bytes={data.total_size - data.total_vram} capacityGb={ramGb} />
+        </dd>
       </div>
       <div className="flex gap-1.5">
         <dt className="text-hay">{t('memory.total')}</dt>
         <dd className="font-mono text-ink">{format.bytes(data.total_size)}</dd>
       </div>
     </dl>
+  )
+}
+
+const FILL_TEXT: Record<Fill, string> = { ok: '', nearly: 'text-[#ffb07a]', over: 'text-alarm' }
+
+/**
+ * Memory in use; against what the server has when that is set (21.9 / 24 GB),
+ * marked when nearly full or past it. Screen readers get it in words.
+ */
+export function MemoryAmount({ bytes, capacityGb }: { bytes: number; capacityGb: number | null }) {
+  const { t, format } = useI18n()
+  if (!capacityGb) return <>{format.bytes(bytes)}</>
+  const fill = memoryFill(bytes, capacityGb)
+  return (
+    <span className={`inline-flex items-center gap-1 ${FILL_TEXT[fill]}`}>
+      {fill !== 'ok' && <AlertIcon size={12} className="shrink-0" />}
+      <span aria-hidden="true">{format.usage(bytes, capacityGb)}</span>
+      <span className="sr-only">
+        {t(`memory.usage_${fill}`, { used: format.bytes(bytes), capacity: format.gigabytes(capacityGb) })}
+      </span>
+    </span>
   )
 }
 

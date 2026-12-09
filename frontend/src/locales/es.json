@@ -124,6 +124,9 @@
   "memory.no_keep_alive": "Keep-alive no indicado",
   "memory.unloads_in": "Se libera en {time}",
   "memory.learn": "Saber más sobre GPU, RAM y keep-alive",
+  "memory.usage_ok": "{used} de {capacity}",
+  "memory.usage_nearly": "{used} de {capacity}, casi al límite",
+  "memory.usage_over": "{used}, más que los {capacity} configurados para este servidor",
 
   "models.title": "Modelos",
   "models.summary": {
@@ -270,6 +273,10 @@
   "estimate.total": "Total",
   "estimate.note": "Estimación orientativa: caché KV en FP16 para {context} tokens. Ollama necesita algo más para sus búferes de trabajo.",
   "estimate.pick": "Elige una longitud de contexto para estimar la memoria que ocupa.",
+  "estimate.fits_vram": "Cabe en los {vram} de VRAM de {server}.",
+  "estimate.fits_ram": "Cabe en los {ram} de RAM configurados para {server}.",
+  "estimate.spills": "Supera los {vram} de VRAM de {server}: Ollama moverá capas a la RAM del sistema, que es más lenta.",
+  "estimate.too_big": "Supera toda la memoria configurada para {server} ({memory}): probablemente no podrá cargarse.",
 
   "fact.family": "Familia",
   "fact.parameters": "Parámetros",
@@ -438,6 +445,8 @@
   "field.chat_url": "URL del chat",
   "field.mac_address": "Dirección MAC",
   "field.wol_broadcast": "Dirección de broadcast",
+  "field.vram_gb": "VRAM (GB)",
+  "field.ram_gb": "RAM (GB)",
 
   "form.hint.name": "Cómo muestra LlamaBarn este servidor, por ejemplo GPU Server.",
   "form.hint.url": "Donde escucha Ollama, empezando por http:// o https://. Su puerto por defecto es el 11434.",
@@ -446,6 +455,7 @@
   "form.hint.wol": "Permite que LlamaBarn encienda este equipo. Wake-on-LAN tiene que estar activado en su firmware y en su configuración de red, y LlamaBarn tiene que estar en la misma red; en Docker, eso requiere {mode}.",
   "form.hint.mac_address": "La de la tarjeta de red del equipo, como AA:BB:CC:DD:EE:FF.",
   "form.hint.wol_broadcast": "La dirección de broadcast de tu red, como 192.168.1.255. Déjala vacía para usar 255.255.255.255.",
+  "form.hint.memory": "Para comparar la memoria en uso con la que tiene esta máquina y avisar si una longitud de contexto no cabe.",
   "form.use_url": "Usar {url}",
   "form.test": "Probar conexión",
   "form.testing": "Probando…",
@@ -454,6 +464,7 @@
   "form.no_answer": "Ollama no ha respondido.",
   "form.announce": "{field}: {problem}",
   "form.wol": "Wake-on-LAN",
+  "form.memory": "Memoria",
 
   "color.orange": "Naranja",
   "color.amber": "Ámbar",
@@ -484,6 +495,8 @@
   "problem.color_invalid": "Elige uno de estos colores: {colors}.",
   "problem.mac_invalid": "Usa seis pares de dígitos hexadecimales, como AA:BB:CC:DD:EE:FF o AA-BB-CC-DD-EE-FF.",
   "problem.broadcast_invalid": "Escribe una dirección IPv4, como 192.168.1.255.",
+  "problem.vram_invalid": "Escribe la VRAM en GB, un número de 0,1 a {max} como 24 o 7,5, o déjalo vacío.",
+  "problem.ram_invalid": "Escribe la RAM en GB, un número de 0,1 a {max} como 64 o 15,5, o déjalo vacío.",
   "problem.preset_name_required": "Ponle un nombre al perfil.",
   "problem.preset_name_duplicate": "Ya hay un perfil llamado «{name}».",
   "problem.description_too_long": "Usa como mucho {max} caracteres en la descripción.",

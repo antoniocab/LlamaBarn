@@ -11,9 +11,9 @@ import { errorText } from '../lib/errors'
 import { useExpertMode } from '../lib/expertMode'
 import { MODEL_NAME, sameModel, suggestVariantName } from '../lib/format'
 import { useI18n } from '../lib/i18n'
-import { kvCacheBytes } from '../lib/memory'
+import { kvCacheBytes, memoryFit } from '../lib/memory'
 import { CONTEXT_STEPS, EDITED, SLIDERS, type ParamKey, type ParamValues, type SliderSpec } from '../lib/presets'
-import { AlertIcon, ChevronIcon, CloseIcon, ResetIcon } from './icons'
+import { AlertIcon, CheckIcon, ChevronIcon, CloseIcon, ResetIcon } from './icons'
 import { LearnMore } from './LearnMore'
 import { Modal } from './Modal'
 import { ModelfileInspector } from './ModelfileInspector'
@@ -241,6 +241,7 @@ function TunerPanel({ connection, model, titleId, existing, loaded, onClose, onS
               maxContext={maxContext}
               details={details}
               modelSize={model.size}
+              server={connection}
               onChange={(value) => setParam('num_ctx', value)}
               onReset={() => resetParam('num_ctx')}
             />
@@ -451,6 +452,8 @@ interface ContextFieldProps {
   details: ModelDetails
   /** The model's size on disk, in bytes. */
   modelSize: number
+  /** The server the model is on, with the memory set for it to compare the estimate with. */
+  server: Pick<Connection, 'name' | 'vram_gb' | 'ram_gb'>
   onChange: (value: number | undefined) => void
   onReset: () => void
 }
@@ -462,6 +465,7 @@ function ContextField({
   maxContext,
   details,
   modelSize,
+  server,
   onChange,
   onReset,
 }: ContextFieldProps) {
@@ -522,7 +526,7 @@ function ContextField({
         {tooLong && <Caution>{t('tuner.too_long', { max: format.context(maxContext) })}</Caution>}
       </Help>
       {value !== undefined && kvBytes !== null ? (
-        <MemoryEstimate id={estimateId} modelBytes={modelSize} kvBytes={kvBytes} context={value} />
+        <MemoryEstimate id={estimateId} modelBytes={modelSize} kvBytes={kvBytes} context={value} server={server} />
       ) : (
         canEstimate && !expert && <p className="mt-2.5 text-xs text-hay">{t('estimate.pick')}</p>
       )}
@@ -533,21 +537,33 @@ function ContextField({
 
 /**
  * What the chosen context adds to the model in memory: its FP16 KV cache. An
- * estimate: Ollama also needs some memory for its compute buffers.
+ * estimate: Ollama also needs some memory for its compute buffers. With the
+ * server's memory set, it says whether the total fits there: in green, amber or
+ * red, in expert mode too.
  */
 function MemoryEstimate({
   id,
   modelBytes,
   kvBytes,
   context,
+  server,
 }: {
   id: string
   modelBytes: number
   kvBytes: number
   context: number
+  server: Pick<Connection, 'name' | 'vram_gb' | 'ram_gb'>
 }) {
   const { t, format } = useI18n()
   const titleId = useId()
+  const { vram_gb: vram, ram_gb: ram } = server
+  const fit = memoryFit(modelBytes + kvBytes, vram, ram)
+  const values = {
+    server: server.name,
+    vram: format.gigabytes(vram ?? 0),
+    ram: format.gigabytes(ram ?? 0),
+    memory: format.gigabytes((vram ?? 0) + (ram ?? 0)),
+  }
   return (
     <div id={id} role="group" aria-labelledby={titleId} className="mt-3 rounded-lg border border-rail px-3 py-2.5">
       <p id={titleId} className="text-xs font-medium text-ink">
@@ -573,6 +589,23 @@ function MemoryEstimate({
           <dd className="mt-0.5 font-mono text-sm font-semibold text-ember">{format.bytes(modelBytes + kvBytes)}</dd>
         </div>
       </dl>
+      {(fit === 'vram' || fit === 'ram') && (
+        <p className="mt-2 flex gap-1.5 text-xs text-sprout">
+          <CheckIcon size={13} className="mt-px shrink-0" />
+          <span>{t(fit === 'vram' ? 'estimate.fits_vram' : 'estimate.fits_ram', values)}</span>
+        </p>
+      )}
+      {fit === 'spill' && (
+        <div className="mt-2 text-xs">
+          <Caution>{t('estimate.spills', values)}</Caution>
+        </div>
+      )}
+      {fit === 'over' && (
+        <p className="mt-2 flex gap-1.5 rounded-md border border-alarm/40 bg-alarm/10 px-2.5 py-2 text-xs font-medium text-[#ffc2c8]">
+          <AlertIcon size={13} className="mt-px shrink-0" />
+          <span>{t('estimate.too_big', values)}</span>
+        </p>
+      )}
       <p className="mt-2 text-xs text-hay">{t('estimate.note', { context: format.context(context) })}</p>
     </div>
   )

@@ -9,10 +9,13 @@ import {
   checkBroadcast,
   checkChatUrl,
   checkMac,
+  checkGb,
   checkName,
   defaultColor,
   findDuplicates,
+  gbText,
   normalizeUrl,
+  parseGb,
   serverKey,
   shortHost,
   toInput,
@@ -41,6 +44,8 @@ function values(overrides: Partial<ConnectionValues> = {}): ConnectionValues {
     chat_url: '',
     mac_address: '',
     wol_broadcast: '',
+    vram_gb: '',
+    ram_gb: '',
     ...overrides,
   }
 }
@@ -174,7 +179,15 @@ describe('validateConnection', () => {
   it('reports every field with a problem', () => {
     expect(
       validateConnection(
-        values({ name: '', url: 'gpu.lan', chat_url: 'chat', mac_address: 'AA', wol_broadcast: '1.2.3' }),
+        values({
+          name: '',
+          url: 'gpu.lan',
+          chat_url: 'chat',
+          mac_address: 'AA',
+          wol_broadcast: '1.2.3',
+          vram_gb: 'lots',
+          ram_gb: '0',
+        }),
         [gpu],
       ),
     ).toEqual({
@@ -183,6 +196,8 @@ describe('validateConnection', () => {
       chat_url: { code: 'chat_url_no_scheme' },
       mac_address: { code: 'mac_invalid' },
       wol_broadcast: { code: 'broadcast_invalid' },
+      vram_gb: { code: 'vram_invalid', params: { max: 4096 } },
+      ram_gb: { code: 'ram_invalid', params: { max: 4096 } },
     })
   })
 
@@ -196,7 +211,12 @@ describe('validateConnection', () => {
   it('accepts a complete, new server', () => {
     expect(
       validateConnection(
-        values({ chat_url: 'http://192.168.1.60:3000/?models={model}', mac_address: 'AA:BB:CC:DD:EE:FF' }),
+        values({
+          chat_url: 'http://192.168.1.60:3000/?models={model}',
+          mac_address: 'AA:BB:CC:DD:EE:FF',
+          vram_gb: '24',
+          ram_gb: '63,5',
+        }),
         [gpu],
       ),
     ).toEqual({})
@@ -222,7 +242,57 @@ describe('toInput', () => {
       chat_url: null,
       mac_address: 'aa-bb-cc-dd-ee-ff',
       wol_broadcast: null,
+      vram_gb: null,
+      ram_gb: null,
     })
+  })
+
+  it('sends memory as a number of GB, read with a point or a comma', () => {
+    expect(toInput(values({ vram_gb: ' 24 ', ram_gb: '63,5' }))).toMatchObject({ vram_gb: 24, ram_gb: 63.5 })
+    expect(toInput(values({ vram_gb: '23.96', ram_gb: '' }))).toMatchObject({ vram_gb: 24, ram_gb: null })
+  })
+})
+
+describe('memory in GB', () => {
+  it.each([
+    ['24', 24],
+    [' 7.5 ', 7.5],
+    ['7,5', 7.5],
+    ['15.62', 15.6],
+    ['23,96', 24],
+    ['0.1', 0.1],
+    ['4096', 4096],
+    ['', null],
+    ['   ', null],
+  ])('reads %j as %s', (raw, expected) => {
+    expect(parseGb(raw)).toBe(expected)
+    expect(checkGb(raw, 'vram_invalid')).toBeNull()
+  })
+
+  it.each(['0', '-8', '0,04', '4096.1', '5000', 'lots', '24 GB', '1,024', '1.024', '1e3', '.5', 'NaN', 'Infinity'])(
+    'refuses %j, as the API does',
+    (raw) => {
+      expect(parseGb(raw)).toBeNaN()
+      expect(checkGb(raw, 'vram_invalid')).toEqual({ code: 'vram_invalid', params: { max: 4096 } })
+      expect(checkGb(raw, 'ram_invalid')).toEqual({ code: 'ram_invalid', params: { max: 4096 } })
+    },
+  )
+
+  it('shows saved GB with the language’s decimal sign', () => {
+    expect(gbText(24)).toBe('24')
+    expect(gbText(7.5)).toBe('7.5')
+    expect(gbText(7.5, ',')).toBe('7,5')
+    expect(gbText(null, ',')).toBe('')
+  })
+
+  it('says what is wrong in the reader’s language', () => {
+    const vram = checkGb('lots', 'vram_invalid')!
+    expect(problemText(vram, english)).toBe(
+      'Enter the VRAM in GB, a number from 0.1 to 4096 such as 24 or 7.5, or leave it empty.',
+    )
+    expect(problemText(checkGb('0', 'ram_invalid')!, spanish)).toBe(
+      'Escribe la RAM en GB, un número de 0,1 a 4096 como 64 o 15,5, o déjalo vacío.',
+    )
   })
 })
 

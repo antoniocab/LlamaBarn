@@ -168,10 +168,36 @@ export function checkBroadcast(raw: string): FieldProblem | null {
   return problem('broadcast_invalid')
 }
 
+/** The most VRAM or RAM a server can be given, in GB. */
+export const MEMORY_GB_MAX = 4096
+// Digits, and at most two decimals after a point or a comma. "1,024" or "1.024"
+// could mean a thousand: they are refused rather than guessed.
+const GB = /^[0-9]+(?:[.,][0-9]{1,2})?$/
+
+/**
+ * GB of VRAM or RAM as typed, with a decimal point or comma, rounded to one
+ * decimal. Null when left empty, NaN when it isn't a number of GB the API takes.
+ */
+export function parseGb(raw: string): number | null {
+  const value = raw.trim()
+  if (!value) return null
+  const gb = GB.test(value) ? Math.round(Number(value.replace(',', '.')) * 10) / 10 : Number.NaN
+  return gb > 0 && gb <= MEMORY_GB_MAX ? gb : Number.NaN
+}
+
+/** GB as the form shows them, with the language's decimal sign: 24, 7,5. */
+export function gbText(gb: number | null, decimalSeparator = '.'): string {
+  return gb === null ? '' : String(gb).replace('.', decimalSeparator)
+}
+
+export function checkGb(raw: string, code: 'vram_invalid' | 'ram_invalid'): FieldProblem | null {
+  return Number.isNaN(parseGb(raw)) ? problem(code, { max: MEMORY_GB_MAX }) : null
+}
+
 export type Field = keyof ConnectionInput
 export type FieldErrors = Partial<Record<Field, FieldProblem>>
 /** The order of the fields in the form, to find the first one with a problem. */
-export const FIELDS: Field[] = ['name', 'url', 'color', 'chat_url', 'mac_address', 'wol_broadcast']
+export const FIELDS: Field[] = ['name', 'url', 'color', 'chat_url', 'vram_gb', 'ram_gb', 'mac_address', 'wol_broadcast']
 
 export interface ConnectionValues {
   name: string
@@ -180,6 +206,8 @@ export interface ConnectionValues {
   chat_url: string
   mac_address: string
   wol_broadcast: string
+  vram_gb: string
+  ram_gb: string
 }
 
 /** Another saved server with the same URL or the same name (ignoring case and spacing). */
@@ -215,13 +243,15 @@ export function validateConnection(values: ConnectionValues, saved: Connection[]
   set('chat_url', checkChatUrl(values.chat_url))
   set('mac_address', checkMac(values.mac_address))
   set('wol_broadcast', checkBroadcast(values.wol_broadcast))
+  set('vram_gb', checkGb(values.vram_gb, 'vram_invalid'))
+  set('ram_gb', checkGb(values.ram_gb, 'ram_invalid'))
   const duplicates = findDuplicates(values, saved, exclude)
   if (!errors.name && duplicates.name) errors.name = duplicates.name
   if (!errors.url && duplicates.url) errors.url = duplicates.url
   return errors
 }
 
-/** What to send: trimmed, with empty optional fields as null. */
+/** What to send, once checked: trimmed, GB as numbers, and empty optional fields as null. */
 export function toInput(values: ConnectionValues): ConnectionInput {
   const optional = (value: string) => value.trim() || null
   return {
@@ -231,6 +261,8 @@ export function toInput(values: ConnectionValues): ConnectionInput {
     chat_url: optional(values.chat_url),
     mac_address: optional(values.mac_address),
     wol_broadcast: optional(values.wol_broadcast),
+    vram_gb: parseGb(values.vram_gb),
+    ram_gb: parseGb(values.ram_gb),
   }
 }
 

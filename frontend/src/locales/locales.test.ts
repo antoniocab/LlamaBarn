@@ -93,6 +93,8 @@ const PROBLEMS = [
   'color_invalid',
   'mac_invalid',
   'broadcast_invalid',
+  'vram_invalid',
+  'ram_invalid',
   'preset_name_required',
   'preset_name_duplicate',
   'description_too_long',

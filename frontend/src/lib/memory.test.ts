@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { kvCacheBytes } from './memory'
+import { GB, kvCacheBytes, memoryFill, memoryFit } from './memory'
 
 const QWEN3_8B = {
   layer_count: 36,
@@ -40,5 +40,54 @@ describe('the size of the KV cache', () => {
   it('is unknown without a context', () => {
     expect(kvCacheBytes(QWEN3_8B, 0)).toBeNull()
     expect(kvCacheBytes(QWEN3_8B, Number.NaN)).toBeNull()
+  })
+})
+
+describe('the GB LlamaBarn counts in', () => {
+  it('are binary, like the VRAM and RAM a machine comes with', () => {
+    expect(GB).toBe(1024 ** 3)
+  })
+})
+
+describe('memory in use, against what a server has', () => {
+  it('is nearly full from 90 % on, and over past all of it', () => {
+    expect(memoryFill(21.5 * GB, 24)).toBe('ok')
+    expect(memoryFill(21.7 * GB, 24)).toBe('nearly')
+    expect(memoryFill(24 * GB, 24)).toBe('nearly')
+    expect(memoryFill(24 * GB + 1, 24)).toBe('over')
+  })
+
+  it('takes the server’s GB as binary: a 24 GB GPU 95 % full is nearly full, not over', () => {
+    // 24.5 GB to the Ollama CLI, which counts 10⁹ bytes to the GB.
+    expect(memoryFill(Math.round(0.95 * 24 * GB), 24)).toBe('nearly')
+    expect(memoryFill(25_000_000_000, 24)).toBe('nearly')
+  })
+})
+
+describe('where a model fits on a server', () => {
+  it('is nowhere to say without the server’s memory', () => {
+    expect(memoryFit(10 * GB, null, null)).toBeNull()
+  })
+
+  it('in its VRAM, when it takes no more', () => {
+    expect(memoryFit(12 * GB, 12, null)).toBe('vram')
+    expect(memoryFit(12 * GB, 12, 32)).toBe('vram')
+    // 25 GB in decimal units still fits a 24 GB card.
+    expect(memoryFit(25_000_000_000, 24, null)).toBe('vram')
+  })
+
+  it('past the VRAM, with layers in RAM, when VRAM and RAM together hold it or RAM isn’t known', () => {
+    expect(memoryFit(12.1 * GB, 12, null)).toBe('spill')
+    expect(memoryFit(40 * GB, 8, 32)).toBe('spill')
+    expect(memoryFit(200 * GB, 8, null)).toBe('spill')
+  })
+
+  it('over all of it, past VRAM and RAM together', () => {
+    expect(memoryFit(40.1 * GB, 8, 32)).toBe('over')
+    expect(memoryFit(9 * GB, null, 8)).toBe('over')
+  })
+
+  it('in its RAM, when only RAM is known', () => {
+    expect(memoryFit(8 * GB, null, 8)).toBe('ram')
   })
 })

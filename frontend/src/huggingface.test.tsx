@@ -69,15 +69,15 @@ describe('searching Hugging Face from the Pull dialog', () => {
     expect(within(dialog).getByText(en['hf.q4_note'])).toBeInTheDocument()
     const [q2, q4, q8, bf16] = within(files).getAllByRole('listitem')
     expect(within(q2).getByText('Q2_K')).toBeInTheDocument()
-    expect(within(q2).getByText('3.3 GB')).toBeInTheDocument()
+    expect(within(q2).getByText('3.1 GB')).toBeInTheDocument()
     expect(within(q2).queryByText('Balanced')).not.toBeInTheDocument()
     expect(within(q4).getByText('Balanced')).toBeInTheDocument()
-    expect(within(q4).getByText('5.0 GB')).toBeInTheDocument()
+    expect(within(q4).getByText('4.7 GB')).toBeInTheDocument()
     expect(within(q4).getByText('Qwen3-8B-Q4_K_M.gguf')).toBeInTheDocument()
-    expect(within(q8).getByText('8.7 GB')).toBeInTheDocument()
+    expect(within(q8).getByText('8.1 GB')).toBeInTheDocument()
     // A model split in parts counts as one, with the size of all of them.
     expect(within(bf16).getByText('2 parts')).toBeInTheDocument()
-    expect(within(bf16).getByText('16.4 GB')).toBeInTheDocument()
+    expect(within(bf16).getByText('15.3 GB')).toBeInTheDocument()
 
     await user.click(within(q4).getByRole('button', { name: 'Pull hf.co/unsloth/Qwen3-8B-GGUF:Q4_K_M' }))
     expect(
@@ -212,7 +212,7 @@ describe('searching Hugging Face from the Pull dialog', () => {
     expect(within(dialog).getByText(es['hf.q4_note'])).toBeInTheDocument()
     const [, q4, , bf16] = within(files).getAllByRole('listitem')
     expect(within(q4).getByText('Equilibrada')).toBeInTheDocument()
-    expect(within(q4).getByText('5,0 GB')).toBeInTheDocument()
+    expect(within(q4).getByText('4,7 GB')).toBeInTheDocument()
     expect(within(bf16).getByText('2 partes')).toBeInTheDocument()
 
     await user.click(within(q4).getByRole('button', { name: 'Descargar hf.co/unsloth/Qwen3-8B-GGUF:Q4_K_M' }))

@@ -17,6 +17,8 @@ export function connection(overrides: Partial<Connection> = {}): Connection {
     chat_url: null,
     mac_address: null,
     wol_broadcast: null,
+    vram_gb: null,
+    ram_gb: null,
     ...overrides,
   }
 }

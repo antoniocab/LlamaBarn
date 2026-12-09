@@ -1,7 +1,7 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import type { ModelDetails } from '../lib/api'
+import type { Connection, ModelDetails } from '../lib/api'
 import { ExpertModeProvider } from '../lib/expertMode'
 import { I18nProvider } from '../lib/i18n'
 import { EDITED, SLIDERS } from '../lib/presets'
@@ -17,10 +17,13 @@ interface TunerOptions {
   expert?: boolean
   /** Names of the models loaded in memory. */
   loaded?: string[]
+  /** The VRAM and RAM set for the server. */
+  memory?: Partial<Pick<Connection, 'vram_gb' | 'ram_gb'>>
 }
 
-async function openTuner({ details = {}, locale = 'en', expert = false, loaded = [] }: TunerOptions = {}) {
-  const backend = fakeBackend([gpu])
+async function openTuner({ details = {}, locale = 'en', expert = false, loaded = [], memory = {} }: TunerOptions = {}) {
+  const server = { ...gpu, ...memory }
+  const backend = fakeBackend([server])
   backend.server(gpu.id, { details: { 'qwen3:8b': modelDetails('qwen3:8b', { context_length: 40960, ...details }) } })
   const onSaved = vi.fn()
   const user = userEvent.setup()
@@ -28,7 +31,7 @@ async function openTuner({ details = {}, locale = 'en', expert = false, loaded =
     <I18nProvider locale={locale}>
       <ExpertModeProvider expert={expert}>
         <ModelTunerDrawer
-          connection={gpu}
+          connection={server}
           target={{ model: localModel('qwen3:8b'), session: 1 }}
           open
           existing={[localModel('qwen3:8b')]}
@@ -279,21 +282,26 @@ describe('layers and memory', () => {
 
     await user.click(screen.getByRole('button', { name: '32K' }))
     const estimate = screen.getByRole('group', { name: 'Estimated memory' })
-    // 36 layers × 8 key/value heads × (128 + 128) × 32,768 tokens × 2 bytes = 4.83 GB, on top of the 5.2 GB model.
-    expect(within(estimate).getByText('Model on disk').nextSibling).toHaveTextContent('5.2 GB')
-    expect(within(estimate).getByText('KV cache').nextSibling).toHaveTextContent('4.8 GB')
-    expect(within(estimate).getByText('Total').nextSibling).toHaveTextContent('10.0 GB')
+    // 36 layers × 8 key/value heads × (128 + 128) × 32,768 tokens × 2 bytes = 4.5 GB (of 1024³ bytes),
+    // on top of the model's 5.2 billion bytes, 4.8 GB.
+    // Asked again each time: clearing the context takes the estimate away for a moment.
+    const value = (label: string) =>
+      within(screen.getByRole('group', { name: 'Estimated memory' })).getByText(label).nextSibling
+    expect(value('Model on disk')).toHaveTextContent('4.8 GB')
+    expect(value('KV cache')).toHaveTextContent('4.5 GB')
+    expect(value('Total')).toHaveTextContent('9.3 GB')
     expect(estimate).toHaveTextContent('Approximate: an FP16 KV cache for 32K tokens.')
-    expect(screen.getByLabelText('Context length')).toHaveAccessibleDescription(expect.stringContaining('10.0 GB'))
+    expect(screen.getByLabelText('Context length')).toHaveAccessibleDescription(expect.stringContaining('9.3 GB'))
 
     await user.click(screen.getByRole('button', { name: '8K' }))
-    expect(estimate).toHaveTextContent('1.2 GB')
-    expect(estimate).toHaveTextContent('6.4 GB')
+    expect(value('KV cache')).toHaveTextContent('1.1 GB')
+    expect(value('Total')).toHaveTextContent('6.0 GB')
     expect(estimate).toHaveTextContent('for 8K tokens')
 
     await user.clear(screen.getByLabelText('Context length'))
     await user.type(screen.getByLabelText('Context length'), '65536')
-    expect(screen.getByRole('group', { name: 'Estimated memory' })).toHaveTextContent('9.7 GB')
+    expect(value('KV cache')).toHaveTextContent('9.0 GB')
+    expect(value('Total')).toHaveTextContent('13.8 GB')
   })
 
   it('works out the size of each head when the model doesn’t give it', async () => {
@@ -302,10 +310,10 @@ describe('layers and memory', () => {
       details: { layer_count: 32, head_count: 32, head_count_kv: 32, embedding_length: 4096, key_length: null, value_length: null },
     })
     await user.click(screen.getByRole('button', { name: '4K' }))
-    // Heads of 4096 / 32 = 128: 32 × 32 × 256 × 4096 × 2 bytes = 2.1 GB.
+    // Heads of 4096 / 32 = 128: 32 × 32 × 256 × 4096 × 2 bytes = 2 GB, 2.1 billion bytes.
     const estimate = screen.getByRole('group', { name: 'Estimated memory' })
-    expect(estimate).toHaveTextContent('2.1 GB')
-    expect(estimate).toHaveTextContent('7.3 GB')
+    expect(within(estimate).getByText('KV cache').nextSibling).toHaveTextContent('2.0 GB')
+    expect(within(estimate).getByText('Total').nextSibling).toHaveTextContent('6.8 GB')
   })
 
   it('says nothing when the model’s metadata doesn’t tell enough', async () => {
@@ -320,7 +328,7 @@ describe('layers and memory', () => {
     const { user } = await openTuner({ expert: true })
     expect(screen.queryByText(en['estimate.pick'])).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '32K' }))
-    expect(screen.getByRole('group', { name: 'Estimated memory' })).toHaveTextContent('10.0 GB')
+    expect(screen.getByRole('group', { name: 'Estimated memory' })).toHaveTextContent('9.3 GB')
     expect(screen.getByText('of 36 layers in total')).toBeInTheDocument()
   })
 
@@ -329,9 +337,92 @@ describe('layers and memory', () => {
     expect(screen.getByText('de 36 capas en total')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '32K' }))
     const estimate = screen.getByRole('group', { name: 'Memoria estimada' })
-    expect(estimate).toHaveTextContent('Modelo en disco5,2 GB')
-    expect(estimate).toHaveTextContent('Caché KV4,8 GB')
-    expect(estimate).toHaveTextContent('10,0 GB')
+    expect(estimate).toHaveTextContent('Modelo en disco4,8 GB')
+    expect(estimate).toHaveTextContent('Caché KV4,5 GB')
+    expect(estimate).toHaveTextContent('Total9,3 GB')
     expect(estimate).toHaveTextContent('Estimación orientativa: caché KV en FP16 para 32K tokens.')
+  })
+})
+
+describe('the estimate against the server’s memory', () => {
+  const estimate = () => screen.getByRole('group', { name: 'Estimated memory' })
+  // The model is 4.8 GB: with an 8K context it takes 6.0 GB, with 32K 9.3 GB, with 128K 22.8 GB.
+  const FITS = 'Fits in the 12 GB of VRAM on GPU Server.'
+  const SPILLS = 'More than the 8 GB of VRAM on GPU Server: Ollama will move layers to system RAM, which is slower.'
+  const TOO_BIG = 'More than all the memory set for GPU Server (9 GB): it probably can’t be loaded.'
+
+  it.each([
+    ['guided', false],
+    ['expert', true],
+  ])('says when the context fits in the VRAM, in %s mode', async (_, expert) => {
+    const { user } = await openTuner({ expert, memory: { vram_gb: 12, ram_gb: 32 } })
+    await user.click(screen.getByRole('button', { name: '32K' }))
+    expect(estimate()).toHaveTextContent(FITS)
+    expect(screen.getByLabelText('Context length')).toHaveAccessibleDescription(expect.stringContaining(FITS))
+  })
+
+  it.each([
+    ['guided', false],
+    ['expert', true],
+  ])('warns when it takes more than the VRAM, in %s mode', async (_, expert) => {
+    const { user } = await openTuner({ expert, memory: { vram_gb: 8, ram_gb: 32 } })
+    await user.click(screen.getByRole('button', { name: '8K' }))
+    expect(estimate()).toHaveTextContent('Fits in the 8 GB of VRAM on GPU Server.')
+
+    await user.click(screen.getByRole('button', { name: '32K' }))
+    expect(estimate()).toHaveTextContent(SPILLS)
+    expect(estimate()).not.toHaveTextContent('Fits in')
+  })
+
+  it.each([
+    ['guided', false],
+    ['expert', true],
+  ])('warns harder when not even VRAM and RAM together hold it, in %s mode', async (_, expert) => {
+    const { user } = await openTuner({ expert, memory: { vram_gb: 8, ram_gb: 1 } })
+    await user.click(screen.getByRole('button', { name: '32K' }))
+    expect(estimate()).toHaveTextContent(TOO_BIG)
+    expect(estimate()).not.toHaveTextContent(SPILLS)
+    expect(screen.getByLabelText('Context length')).toHaveAccessibleDescription(expect.stringContaining(TOO_BIG))
+  })
+
+  it('takes more than the VRAM as a caution when the RAM isn’t set', async () => {
+    const { user } = await openTuner({ memory: { vram_gb: 8 } })
+    await user.click(screen.getByRole('button', { name: '128K' }))
+    expect(estimate()).toHaveTextContent(SPILLS)
+  })
+
+  it('compares with the RAM when only that is set', async () => {
+    const { user } = await openTuner({ memory: { ram_gb: 16 } })
+    await user.click(screen.getByRole('button', { name: '32K' }))
+    expect(estimate()).toHaveTextContent('Fits in the 16 GB of RAM set for GPU Server.')
+
+    await user.click(screen.getByRole('button', { name: '128K' }))
+    expect(estimate()).toHaveTextContent('More than all the memory set for GPU Server (16 GB): it probably can’t be loaded.')
+  })
+
+  it('compares in the GB it shows, binary like the card’s own', async () => {
+    // 10.0 GB in decimal units, past a 9.5 GB card; in its own GB, 9.3 and inside it.
+    const { user } = await openTuner({ memory: { vram_gb: 9.5 } })
+    await user.click(screen.getByRole('button', { name: '32K' }))
+    expect(within(estimate()).getByText('Total').nextSibling).toHaveTextContent('9.3 GB')
+    expect(estimate()).toHaveTextContent('Fits in the 9.5 GB of VRAM on GPU Server.')
+  })
+
+  it('says nothing about it while the server’s memory isn’t set', async () => {
+    const { user } = await openTuner()
+    await user.click(screen.getByRole('button', { name: '128K' }))
+    expect(estimate()).not.toHaveTextContent('Fits in')
+    expect(estimate()).not.toHaveTextContent('More than')
+  })
+
+  it('in Spanish', async () => {
+    const { user } = await openTuner({ locale: 'es', memory: { vram_gb: 7.5, ram_gb: 32 } })
+    const estimate = () => screen.getByRole('group', { name: 'Memoria estimada' })
+    await user.click(screen.getByRole('button', { name: '8K' }))
+    expect(estimate()).toHaveTextContent('Cabe en los 7,5 GB de VRAM de GPU Server.')
+    await user.click(screen.getByRole('button', { name: '32K' }))
+    expect(estimate()).toHaveTextContent(
+      'Supera los 7,5 GB de VRAM de GPU Server: Ollama moverá capas a la RAM del sistema, que es más lenta.',
+    )
   })
 })

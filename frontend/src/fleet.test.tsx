@@ -90,18 +90,20 @@ describe('the overview of every server', () => {
     expect(within(gpuCard).getByText('Online')).toBeInTheDocument()
     expect(within(gpuCard).getByText('Ollama 0.13.2')).toBeInTheDocument()
     expect(await within(gpuCard).findByText('qwen3:8b')).toBeInTheDocument()
-    expect(within(gpuCard).getByRole('img', { name: '4.5 GB on the GPU, 1.5 GB in system RAM' })).toBeInTheDocument()
+    expect(within(gpuCard).getByRole('img', { name: '4.2 GB on the GPU, 1.4 GB in system RAM' })).toBeInTheDocument()
     expect(within(gpuCard).getByText('GPU 75%')).toBeInTheDocument()
     expect(within(gpuCard).getByRole('button', { name: 'Unload qwen3:8b from GPU Server' })).toBeEnabled()
     expect(within(gpuCard).getByText('2 models')).toBeInTheDocument()
-    expect(within(gpuCard).getByText('8.5 GB on disk')).toBeInTheDocument()
+    expect(within(gpuCard).getByText('7.9 GB on disk')).toBeInTheDocument()
     // Only what is loaded is listed by name.
     expect(within(gpuCard).queryByText('gemma3:4b')).not.toBeInTheDocument()
+    // With no VRAM or RAM set for it, nothing to compare the memory in use with.
+    expect(within(gpuCard).queryByText('GPU', { selector: 'dt' })).not.toBeInTheDocument()
 
     const laptopCard = card('Laptop')
     expect(await within(laptopCard).findByText('No model is loaded.')).toBeInTheDocument()
     expect(within(laptopCard).getByText('1 model')).toBeInTheDocument()
-    expect(within(laptopCard).getByText('2.0 GB on disk')).toBeInTheDocument()
+    expect(within(laptopCard).getByText('1.9 GB on disk')).toBeInTheDocument()
 
     const off = card('Workstation')
     expect(within(off).getByText('Offline')).toBeInTheDocument()
@@ -116,6 +118,32 @@ describe('the overview of every server', () => {
       expect(backend.calls).toContainEqual(expect.objectContaining({ path: '/api/models', query: { connection_id: id } }))
     }
     expect(backend.calls).not.toContainEqual(expect.objectContaining({ query: { connection_id: workstation.id } }))
+  })
+
+  it('compares the memory in use with what each server has, where it is set', async () => {
+    const backend = fakeBackend([{ ...gpu, vram_gb: 4, ram_gb: 32 }, { ...laptop, ram_gb: 16 }, workstation])
+    backend.server(gpu.id, {
+      models: [localModel('qwen3:8b')],
+      running: [runningModel('qwen3:8b', { size_vram: 4_500_000_000, size_ram: 1_500_000_000, vram_percent: 75 })],
+    })
+    backend.server(laptop.id, {
+      models: [localModel('llama3.2:3b', { size: 2_000_000_000 })],
+      running: [runningModel('llama3.2:3b', { size: 2_000_000_000, size_vram: 2_000_000_000 })],
+    })
+    backend.server(workstation.id, { online: false })
+    await openFleet()
+
+    // 4.5 and 1.5 billion bytes: 4.2 and 1.4 GB, of 1024³ bytes like the memory set.
+    const gpuCard = card('GPU Server')
+    const gpuUse = await within(gpuCard).findByText('4.2 / 4 GB')
+    expect(gpuUse.parentElement).toHaveClass('text-alarm')
+    expect(gpuUse.parentElement).toHaveTextContent('4.2 GB, more than the 4 GB set for this server')
+    expect(within(gpuCard).getByText('1.4 / 32 GB').parentElement).toHaveTextContent('1.4 GB of 32 GB')
+
+    // Only the RAM is set for the laptop.
+    const laptopCard = card('Laptop')
+    expect(await within(laptopCard).findByText('0.0 / 16 GB')).toBeInTheDocument()
+    expect(within(laptopCard).queryByText('GPU', { selector: 'dt' })).not.toBeInTheDocument()
   })
 
   it('unloads a model from a card', async () => {
@@ -247,7 +275,7 @@ describe('the overview of every server', () => {
     await waitFor(() => expect(screen.getByText('2 de 3 servidores en línea')).toBeInTheDocument())
     const gpuCard = within(screen.getByRole('list', { name: 'Servidores' })).getByRole('listitem', { name: 'GPU Server' })
     expect(await within(gpuCard).findByText('2 modelos')).toBeInTheDocument()
-    expect(within(gpuCard).getByText('8,5 GB en disco')).toBeInTheDocument()
+    expect(within(gpuCard).getByText('7,9 GB en disco')).toBeInTheDocument()
     expect(within(gpuCard).getByRole('button', { name: 'Liberar qwen3:8b de GPU Server' })).toBeInTheDocument()
     expect(within(gpuCard).getByRole('button', { name: 'Abrir GPU Server' })).toBeInTheDocument()
   })

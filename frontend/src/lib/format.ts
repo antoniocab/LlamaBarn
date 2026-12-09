@@ -1,9 +1,15 @@
 import type { Translate } from './i18n'
+import { GB, KB, MB, TB } from './memory'
 
 /** Numbers, sizes, times and dates in one language. Get it from `useI18n().format`. */
 export interface Format {
-  /** Decimal units, like the Ollama CLI: 5.2 GB. */
+  /** Binary units, as LlamaBarn counts memory (1 GB = 1024³ bytes): 5 × 1024³ bytes → 5.0 GB. */
   bytes: (bytes: number) => string
+  /** A server's memory as people set it, in GB with up to one decimal: 24 GB, 7.5 GB. */
+  gigabytes: (gb: number) => string
+  /** Memory in use out of a server's, both in the GB of `bytes`: 22.8 / 24 GB. */
+  usage: (bytes: number, capacityGb: number) => string
+  /** Download speed, in the MB of `bytes`: 12.5 MB/s. */
   rate: (bytesPerSecond: number) => string
   /** 45 s, 3 min, 1.5 h */
   duration: (seconds: number) => string
@@ -45,6 +51,7 @@ export function createFormat(locale: string, t: Translate): Format {
   const whole = fixed(0)
   const oneDecimal = fixed(1)
   const twoDecimals = fixed(2)
+  const upToOneDecimal = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 })
   const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
   const dateTime = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
   const decimals = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 })
@@ -58,14 +65,17 @@ export function createFormat(locale: string, t: Translate): Format {
 
   return {
     bytes: (bytes) => {
-      if (bytes >= 1e12) return `${twoDecimals.format(bytes / 1e12)} TB`
-      if (bytes >= 1e9) return `${(bytes >= 1e11 ? whole : oneDecimal).format(bytes / 1e9)} GB`
-      if (bytes >= 1e6) return `${whole.format(bytes / 1e6)} MB`
-      if (bytes >= 1e3) return `${whole.format(bytes / 1e3)} kB`
+      if (bytes >= TB) return `${twoDecimals.format(bytes / TB)} TB`
+      if (bytes >= GB) return `${(bytes >= 100 * GB ? whole : oneDecimal).format(bytes / GB)} GB`
+      if (bytes >= MB) return `${whole.format(bytes / MB)} MB`
+      if (bytes >= KB) return `${whole.format(bytes / KB)} KB`
       return `${whole.format(Math.max(0, bytes))} B`
     },
+    gigabytes: (gb) => `${upToOneDecimal.format(gb)} GB`,
+    usage: (bytes, capacityGb) =>
+      `${oneDecimal.format(Math.max(0, bytes) / GB)} / ${upToOneDecimal.format(capacityGb)} GB`,
     rate: (bytesPerSecond) =>
-      `${(bytesPerSecond >= 1e8 ? whole : oneDecimal).format(bytesPerSecond / 1e6)} MB/s`,
+      `${(bytesPerSecond >= 100 * MB ? whole : oneDecimal).format(bytesPerSecond / MB)} MB/s`,
     duration: (seconds) => {
       if (seconds < 60) return t('unit.seconds', { value: whole.format(Math.max(1, seconds)) })
       if (seconds < 3600) return t('unit.minutes', { value: whole.format(seconds / 60) })

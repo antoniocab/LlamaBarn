@@ -27,7 +27,9 @@ from app.connections import (
     normalize_color,
     normalize_mac,
     normalize_name,
+    normalize_ram,
     normalize_url,
+    normalize_vram,
     redact_url,
 )
 from app.probe import describe_transport_error
@@ -172,6 +174,58 @@ def test_names_colors_and_chat_urls() -> None:
             normalize_chat_url(raw)
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (24, 24.0),
+        (7.5, 7.5),
+        (23.96, 24.0),  # one decimal at most
+        (0.1, 0.1),
+        (4096, 4096.0),
+        ("64", 64.0),
+        (" 7,5 ", 7.5),  # a comma, as the form takes it
+        ("15.62", 15.6),
+        ("", None),
+        ("   ", None),
+        (None, None),
+    ],
+)
+def test_memory_is_read_in_gb(raw: Any, expected: float | None) -> None:
+    assert normalize_vram(raw) == expected
+    assert normalize_ram(raw) == expected
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        0,
+        -8,
+        0.04,  # 0.0 once rounded
+        4096.1,
+        5000,
+        True,
+        False,
+        "lots",
+        "24 GB",
+        "1,024",  # a thousand, or one? Refused rather than guessed.
+        "1e3",
+        "nan",
+        float("nan"),
+        float("inf"),
+        10**400,
+        [24],
+        {"gb": 24},
+    ],
+)
+def test_memory_that_is_not_a_number_of_gb_is_refused(raw: Any) -> None:
+    with pytest.raises(ValueError, match="a number from 0.1 to 4096") as vram:
+        normalize_vram(raw)
+    with pytest.raises(ValueError, match="Enter the RAM in GB") as ram:
+        normalize_ram(raw)
+    assert (vram.value.code, vram.value.params) == ("vram_invalid", {"max": 4096})
+    assert (ram.value.code, ram.value.params) == ("ram_invalid", {"max": 4096})
+
+
 # --- CRUD and connections.json -------------------------------------------------
 
 
@@ -185,6 +239,8 @@ def test_new_connection_is_normalized_and_saved(empty_client: TestClient, data_d
             "chat_url": "http://gpu.lan:3000/?models={model}",
             "mac_address": "aa-bb-cc-dd-ee-ff",
             "wol_broadcast": "192.168.1.255",
+            "vram_gb": 23.96,
+            "ram_gb": "64",
         },
     )
 
@@ -198,6 +254,8 @@ def test_new_connection_is_normalized_and_saved(empty_client: TestClient, data_d
         "chat_url": "http://gpu.lan:3000/?models={model}",
         "mac_address": "AA:BB:CC:DD:EE:FF",
         "wol_broadcast": "192.168.1.255",
+        "vram_gb": 24.0,
+        "ram_gb": 64.0,
     }
     assert saved_file(data_dir) == [created]
     assert stat.S_IMODE((data_dir / "connections.json").stat().st_mode) == 0o644
@@ -205,12 +263,16 @@ def test_new_connection_is_normalized_and_saved(empty_client: TestClient, data_d
 
 
 def test_optional_fields_can_be_left_out(empty_client: TestClient) -> None:
-    created = empty_client.post("/api/connections", json=connection(color="", chat_url=" ", mac_address="")).json()
+    created = empty_client.post(
+        "/api/connections", json=connection(color="", chat_url=" ", mac_address="", vram_gb="", ram_gb=None)
+    ).json()
 
     assert created["color"] is None
     assert created["chat_url"] is None
     assert created["mac_address"] is None
     assert created["wol_broadcast"] is None
+    assert created["vram_gb"] is None
+    assert created["ram_gb"] is None
 
 
 def test_connections_survive_a_restart(make_client: MakeClient, data_dir: Path) -> None:
@@ -236,6 +298,13 @@ def test_edit_and_delete_are_saved(empty_client: TestClient, data_dir: Path) -> 
     assert edited.json()["id"] == created["id"]
     assert saved_file(data_dir) == [edited.json()]
     assert saved_file(data_dir)[0]["url"] == "http://192.168.1.60:11434"
+
+    # The memory of a server can be set, then left empty again.
+    with_memory = empty_client.put(f"/api/connections/{created['id']}", json=connection(vram_gb=24, ram_gb=64))
+    assert (with_memory.json()["vram_gb"], with_memory.json()["ram_gb"]) == (24.0, 64.0)
+    cleared = empty_client.put(f"/api/connections/{created['id']}", json=connection(vram_gb=None, ram_gb=""))
+    assert (cleared.json()["vram_gb"], cleared.json()["ram_gb"]) == (None, None)
+    assert saved_file(data_dir) == [cleared.json()]
 
     deleted = empty_client.delete(f"/api/connections/{created['id']}")
 
@@ -271,13 +340,24 @@ def test_invalid_fields_are_reported_one_by_one(empty_client: TestClient, data_d
             "chat_url": "chat.lan",
             "mac_address": "AA:BB:CC",
             "wol_broadcast": "192.168.1",
+            "vram_gb": "lots",
+            "ram_gb": 0,
         },
     )
 
     assert response.status_code == 422
     body = response.json()
     assert body["detail"] == "Check the highlighted fields."
-    assert set(body["errors"]) == {"name", "url", "color", "chat_url", "mac_address", "wol_broadcast"}
+    assert set(body["errors"]) == {
+        "name",
+        "url",
+        "color",
+        "chat_url",
+        "mac_address",
+        "wol_broadcast",
+        "vram_gb",
+        "ram_gb",
+    }
     assert body["errors"]["mac_address"].startswith("Use six pairs of hex digits")
     # Each message also as a code, with the values it mentions, for the UI to translate.
     assert body["code"] == "invalid_connection"
@@ -288,7 +368,10 @@ def test_invalid_fields_are_reported_one_by_one(empty_client: TestClient, data_d
         "chat_url": {"code": "chat_url_no_scheme", "params": {}},
         "mac_address": {"code": "mac_invalid", "params": {}},
         "wol_broadcast": {"code": "broadcast_invalid", "params": {}},
+        "vram_gb": {"code": "vram_invalid", "params": {"max": 4096}},
+        "ram_gb": {"code": "ram_invalid", "params": {"max": 4096}},
     }
+    assert body["errors"]["vram_gb"].startswith("Enter the VRAM in GB")
     assert not (data_dir / "connections.json").exists()
 
 
@@ -305,6 +388,10 @@ def test_invalid_fields_are_reported_one_by_one(empty_client: TestClient, data_d
         ({"url": "http://gpu.lan:11434/?x=1"}, "url", "url_query", {}),
         ({"url": "http://" + "a" * 2050}, "url", "url_too_long", {}),
         ({"chat_url": "http://"}, "chat_url", "chat_url_no_host", {}),
+        ({"vram_gb": -24}, "vram_gb", "vram_invalid", {"max": 4096}),
+        ({"vram_gb": True}, "vram_gb", "vram_invalid", {"max": 4096}),
+        ({"ram_gb": 4097}, "ram_gb", "ram_invalid", {"max": 4096}),
+        ({"ram_gb": "64 GB"}, "ram_gb", "ram_invalid", {"max": 4096}),
     ],
 )
 def test_each_problem_has_its_code(
@@ -424,9 +511,12 @@ def test_an_export_can_be_imported_elsewhere(client: TestClient, make_client: Ma
             chat_url="http://gpu.lan:3000/?models={model}",
             mac_address="aa-bb-cc-dd-ee-ff",
             wol_broadcast="192.168.1.255",
+            vram_gb=24,
+            ram_gb=64.5,
         ),
     )
     exported = client.get("/api/connections/export").json()
+    assert (exported["connections"][1]["vram_gb"], exported["connections"][1]["ram_gb"]) == (24.0, 64.5)
     elsewhere = make_client(ollama_url=None, data_dir=tmp_path / "elsewhere")
 
     response = elsewhere.post("/api/connections/import", json=exported)
@@ -474,16 +564,17 @@ def test_each_entry_is_checked_and_the_good_ones_imported(empty_client: TestClie
         {"name": 42, "url": "http://nas.lan:11434"},  # not a string
         "http://pi.lan:11434",  # not an object
         {"name": "gpu server", "url": "http://other.lan:11434"},  # the first entry's name
-        {"name": "Mini", "url": "http://mini.lan:11434", "mac_address": "aa-bb-cc-dd-ee-ff"},
+        {"name": "Mini", "url": "http://mini.lan:11434", "mac_address": "aa-bb-cc-dd-ee-ff", "vram_gb": 16},
+        {"name": "Big", "url": "http://big.lan:11434", "ram_gb": "plenty"},
     ]
 
     response = empty_client.post("/api/connections/import", json={"connections": entries})
 
     assert response.status_code == 200
     body = response.json()
-    assert [(c["name"], c["url"], c["color"], c["mac_address"]) for c in body["imported"]] == [
-        ("GPU Server", "http://gpu.lan:11434", "teal", None),
-        ("Mini", "http://mini.lan:11434", None, "AA:BB:CC:DD:EE:FF"),
+    assert [(c["name"], c["url"], c["color"], c["mac_address"], c["vram_gb"]) for c in body["imported"]] == [
+        ("GPU Server", "http://gpu.lan:11434", "teal", None, None),
+        ("Mini", "http://mini.lan:11434", None, "AA:BB:CC:DD:EE:FF", 16.0),
     ]
     assert body["imported"][0]["id"] != "old-1"
     assert [(s["index"], s["name"], s["reason"], s["error_codes"]) for s in body["skipped"]] == [
@@ -492,6 +583,7 @@ def test_each_entry_is_checked_and_the_good_ones_imported(empty_client: TestClie
         (3, None, "invalid", {"name": {"code": "invalid", "params": {}}}),
         (4, None, "invalid", {}),
         (5, "gpu server", "duplicate", {"name": {"code": "name_duplicate", "params": {"name": "GPU Server"}}}),
+        (7, "Big", "invalid", {"ram_gb": {"code": "ram_invalid", "params": {"max": 4096}}}),
     ]
     assert body["skipped"][1]["errors"]["url"].startswith("Start the URL with http:// or https://")
     assert saved_file(data_dir) == body["connections"] == body["imported"]
@@ -543,6 +635,8 @@ def test_ollama_url_becomes_the_first_connection(make_client: MakeClient, data_d
             "chat_url": "http://chat.lan:3000/?models={model}",
             "mac_address": None,
             "wol_broadcast": None,
+            "vram_gb": None,
+            "ram_gb": None,
         }
     ]
     assert saved_file(data_dir) == connections
@@ -623,6 +717,48 @@ def test_unusable_entries_are_dropped_and_the_original_kept(make_client: MakeCli
     assert connections[1]["id"]  # given one
     assert saved_file(data_dir) == connections
     assert (data_dir / "connections.json.bak").read_text() == original
+
+
+def test_a_file_from_before_v1_2_1_is_read_as_it_is(make_client: MakeClient, data_dir: Path) -> None:
+    data_dir.mkdir()
+    # As v1.2.0 wrote it: no VRAM or RAM.
+    original = json.dumps(
+        {
+            "connections": [
+                {
+                    "id": "a",
+                    "name": "GPU Server",
+                    "url": "http://gpu.lan:11434",
+                    "color": "orange",
+                    "chat_url": None,
+                    "mac_address": "AA:BB:CC:DD:EE:FF",
+                    "wol_broadcast": None,
+                }
+            ]
+        }
+    )
+    (data_dir / "connections.json").write_text(original)
+
+    connections = make_client(ollama_url=None).get("/api/connections").json()["connections"]
+
+    assert [(c["id"], c["name"], c["vram_gb"], c["ram_gb"]) for c in connections] == [("a", "GPU Server", None, None)]
+    # Nothing to fix: the file is left alone, with no .bak.
+    assert (data_dir / "connections.json").read_text() == original
+    assert not (data_dir / "connections.json.bak").exists()
+
+
+def test_memory_is_read_back_from_the_file(make_client: MakeClient, data_dir: Path) -> None:
+    data_dir.mkdir()
+    entries = [
+        {"id": "a", "name": "GPU Server", "url": "http://gpu.lan:11434", "vram_gb": 24, "ram_gb": 64.5},
+        {"id": "b", "name": "Laptop", "url": "http://laptop.lan:11434", "vram_gb": None, "ram_gb": 16},
+    ]
+    (data_dir / "connections.json").write_text(json.dumps({"connections": entries}))
+
+    connections = make_client(ollama_url=None).get("/api/connections").json()["connections"]
+
+    assert [(c["vram_gb"], c["ram_gb"]) for c in connections] == [(24.0, 64.5), (None, 16.0)]
+    assert not (data_dir / "connections.json.bak").exists()
 
 
 @pytest.mark.skipif(hasattr(os, "geteuid") and os.geteuid() == 0, reason="root can write anywhere")

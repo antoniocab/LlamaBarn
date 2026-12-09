@@ -18,6 +18,10 @@ export interface Connection {
   chat_url: string | null
   mac_address: string | null
   wol_broadcast: string | null
+  /** GB of VRAM the server has (1 GB = 1024³ bytes), as people set it: memory use and estimates are compared with it. */
+  vram_gb: number | null
+  /** GB of system RAM the server has (1 GB = 1024³ bytes), as people set it. */
+  ram_gb: number | null
 }
 
 /** What the add and edit forms send; optional fields may be empty strings. */

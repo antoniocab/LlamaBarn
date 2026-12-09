@@ -5,6 +5,7 @@ import {
   PALETTE,
   checkUrl,
   defaultColor,
+  gbText,
   shortHost,
   toInput,
   validateConnection,
@@ -42,7 +43,11 @@ interface ConnectionFormProps {
   focusFirst?: boolean
 }
 
-function initialValues(connections: Connection[], editing?: Connection): ConnectionValues {
+function initialValues(
+  connections: Connection[],
+  editing: Connection | undefined,
+  decimalSeparator: string,
+): ConnectionValues {
   return {
     name: editing?.name ?? '',
     url: editing?.url ?? '',
@@ -50,6 +55,8 @@ function initialValues(connections: Connection[], editing?: Connection): Connect
     chat_url: editing?.chat_url ?? '',
     mac_address: editing?.mac_address ?? '',
     wol_broadcast: editing?.wol_broadcast ?? '',
+    vram_gb: gbText(editing?.vram_gb ?? null, decimalSeparator),
+    ram_gb: gbText(editing?.ram_gb ?? null, decimalSeparator),
   }
 }
 
@@ -71,7 +78,7 @@ function apiProblems(error: ApiError): FieldErrors {
 }
 
 /**
- * Name, URL, color, chat link and Wake-on-LAN details of one Ollama server.
+ * Name, URL, color, chat link, memory and Wake-on-LAN details of one Ollama server.
  * A field's problem shows when it loses focus after being edited, or when the
  * form is sent, and goes away as soon as the field is fixed. Duplicates are
  * caught here and again by the API, whose answers land on the same fields.
@@ -88,11 +95,12 @@ export function ConnectionForm({
   extraActions,
   focusFirst = false,
 }: ConnectionFormProps) {
-  const { t, rich } = useI18n()
+  const { t, rich, format } = useI18n()
   const { expert } = useExpertMode()
   const base = useId()
   const idOf = (field: Field) => `${base}-${field}`
-  const [values, setValues] = useState(() => initialValues(connections, editing))
+  const memoryHintId = `${base}-memory-hint`
+  const [values, setValues] = useState(() => initialValues(connections, editing, format.decimalSeparator))
   const [errors, setErrors] = useState<FieldErrors>({})
   const edited = useRef(new Set<Field>())
   // A field to focus after the next render (the Wake-on-LAN section may have to open first).
@@ -275,6 +283,29 @@ export function ConnectionForm({
         machine
       />
 
+      {/* One hint for both: what LlamaBarn does with them. */}
+      <fieldset>
+        <legend className="font-medium text-ink">
+          {t('form.memory')} <span className="font-normal text-hay">{t('common.optional')}</span>
+        </legend>
+        {!expert && (
+          <p id={memoryHintId} className="mt-0.5 text-xs text-hay">
+            {t('form.hint.memory')}
+          </p>
+        )}
+        <div className="mt-1.5 grid grid-cols-2 gap-3">
+          {(['vram_gb', 'ram_gb'] as const).map((name) => (
+            <TextField
+              key={name}
+              {...field(name)}
+              describedBy={expert ? undefined : memoryHintId}
+              inputMode="decimal"
+              machine
+            />
+          ))}
+        </div>
+      </fieldset>
+
       <details
         open={wolOpen}
         onToggle={(event) => setWolOpen(event.currentTarget.open)}
@@ -366,6 +397,8 @@ interface TextFieldProps {
   label: string
   optional?: boolean
   hint?: ReactNode
+  /** Other text about the field, such as a hint it shares with another one. */
+  describedBy?: string
   placeholder?: string
   value: string
   error?: string
@@ -386,6 +419,7 @@ function TextField({
   label,
   optional = false,
   hint,
+  describedBy: shared,
   placeholder,
   value,
   error,
@@ -401,7 +435,7 @@ function TextField({
   const { t } = useI18n()
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
-  const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined
+  const describedBy = [shared, hint ? hintId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined
   return (
     <div>
       <label htmlFor={id} className="font-medium text-ink">

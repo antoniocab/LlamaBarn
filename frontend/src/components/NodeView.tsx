@@ -488,6 +488,8 @@ export function NodeView({
         <>
           <ActiveMemoryBar
             running={online ? running : null}
+            vramGb={connection.vram_gb}
+            ramGb={connection.ram_gb}
             unloading={unloading}
             pinning={pinning}
             onUnload={unload}

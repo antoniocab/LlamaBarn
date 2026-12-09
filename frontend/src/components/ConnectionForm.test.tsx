@@ -3,23 +3,33 @@ import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { ApiError, type Connection, type ConnectionInput } from '../lib/api'
+import { ExpertModeProvider } from '../lib/expertMode'
+import { I18nProvider } from '../lib/i18n'
+import en from '../locales/en.json'
 import { fakeBackend } from '../test/backend'
-import { gpu, laptop } from '../test/data'
+import { connection, gpu, laptop } from '../test/data'
 import { ConnectionForm } from './ConnectionForm'
 
-function setup(props: Partial<ComponentProps<typeof ConnectionForm>> = {}) {
+function setup(
+  props: Partial<ComponentProps<typeof ConnectionForm>> = {},
+  { expert = false, locale = 'en' }: { expert?: boolean; locale?: 'en' | 'es' } = {},
+) {
   const save = vi.fn(async (input: ConnectionInput): Promise<Connection> => ({ id: 'new', ...input }))
   const onSaved = vi.fn()
   const user = userEvent.setup()
   render(
-    <ConnectionForm
-      connections={[gpu]}
-      submitLabel="Save"
-      busyLabel="Saving…"
-      save={save}
-      onSaved={onSaved}
-      {...props}
-    />,
+    <I18nProvider locale={locale}>
+      <ExpertModeProvider expert={expert}>
+        <ConnectionForm
+          connections={[gpu]}
+          submitLabel="Save"
+          busyLabel="Saving…"
+          save={save}
+          onSaved={onSaved}
+          {...props}
+        />
+      </ExpertModeProvider>
+    </I18nProvider>,
   )
   return { user, save, onSaved }
 }
@@ -106,6 +116,8 @@ describe('saving', () => {
       chat_url: null,
       mac_address: null,
       wol_broadcast: null,
+      vram_gb: null,
+      ram_gb: null,
     }
     expect(save).toHaveBeenCalledExactlyOnceWith(input)
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ id: 'new', ...input }))
@@ -185,6 +197,62 @@ describe('editing', () => {
     await user.click(saveButton())
     expect(screen.getByText('There’s already a server named “GPU Server”.')).toBeInTheDocument()
     expect(save).not.toHaveBeenCalled()
+  })
+})
+
+describe('memory', () => {
+  const vramField = () => screen.getByLabelText('VRAM (GB)')
+  const ramField = () => screen.getByLabelText('RAM (GB)')
+
+  it('sends the VRAM and RAM as numbers of GB, typed with a point or a comma', async () => {
+    const { user, save } = setup()
+    expect(screen.getByRole('group', { name: 'Memory (optional)' })).toContainElement(vramField())
+    await user.type(nameField(), 'Workstation')
+    await user.type(urlField(), 'http://192.168.1.70:11434')
+    await user.type(vramField(), '24')
+    await user.type(ramField(), '63,5')
+    await user.click(saveButton())
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ vram_gb: 24, ram_gb: 63.5 }))
+  })
+
+  it('says what they are for, in guided mode', () => {
+    setup()
+    expect(vramField()).toHaveAccessibleDescription(en['form.hint.memory'])
+    expect(ramField()).toHaveAccessibleDescription(en['form.hint.memory'])
+  })
+
+  it('points at a value that isn’t a number of GB, in expert mode too', async () => {
+    const { user, save } = setup({}, { expert: true })
+    expect(screen.queryByText(en['form.hint.memory'])).not.toBeInTheDocument()
+    expect(vramField()).not.toHaveAccessibleDescription()
+    await user.type(nameField(), 'Workstation')
+    await user.type(urlField(), 'http://192.168.1.70:11434')
+    await user.type(vramField(), '24 GB')
+    await user.type(ramField(), '1,024')
+    await user.click(saveButton())
+    expect(vramField()).toHaveFocus()
+    expect(vramField()).toHaveAttribute('aria-invalid', 'true')
+    expect(vramField()).toHaveAccessibleDescription(
+      'Error: Enter the VRAM in GB, a number from 0.1 to 4096 such as 24 or 7.5, or leave it empty.',
+    )
+    expect(ramField()).toHaveAccessibleDescription(/^Error: Enter the RAM in GB/)
+    expect(save).not.toHaveBeenCalled()
+
+    await user.clear(vramField())
+    expect(vramField()).toHaveAttribute('aria-invalid', 'false')
+  })
+
+  it('shows what a server has with the language’s decimal sign, and can be emptied', async () => {
+    const big = connection({ id: 'big', name: 'Big', url: 'http://192.168.1.80:11434', vram_gb: 24, ram_gb: 63.5 })
+    const { user, save } = setup({ connections: [gpu, big], editing: big }, { locale: 'es' })
+    expect(vramField()).toHaveValue('24')
+    expect(ramField()).toHaveValue('63,5')
+    expect(ramField()).toHaveAccessibleDescription(
+      'Para comparar la memoria en uso con la que tiene esta máquina y avisar si una longitud de contexto no cabe.',
+    )
+    await user.clear(vramField())
+    await user.click(saveButton())
+    expect(save).toHaveBeenCalledWith(expect.objectContaining({ vram_gb: null, ram_gb: 63.5 }))
   })
 })
 

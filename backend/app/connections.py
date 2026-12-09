@@ -11,16 +11,18 @@ import contextlib
 import ipaddress
 import json
 import logging
+import math
 import os
+import re
 import shutil
 import threading
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, WithJsonSchema
 
 from .errors import FieldError, InvalidFields
 from .storage import StoreError, write_json_atomically
@@ -34,7 +36,12 @@ NAME_MAX = 40
 URL_MAX = 2048
 DEFAULT_PORTS = {"http": 80, "https": 443}
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1", "host.docker.internal"}
-FIELDS = ("name", "url", "color", "chat_url", "mac_address", "wol_broadcast")
+# The most VRAM or RAM a server can be given, in GB.
+MEMORY_GB_MAX = 4096
+# GB written as text: digits, and at most two decimals after a point or a comma.
+# "1,024" or "1.024" could mean a thousand: they are refused rather than guessed.
+MEMORY_GB_TEXT = re.compile(r"[0-9]+(?:[.,][0-9]{1,2})?")
+FIELDS = ("name", "url", "color", "chat_url", "mac_address", "wol_broadcast", "vram_gb", "ram_gb")
 
 
 class Connection(BaseModel):
@@ -47,6 +54,13 @@ class Connection(BaseModel):
     chat_url: str | None = None
     mac_address: str | None = None
     wol_broadcast: str | None = None
+    vram_gb: float | None = Field(default=None, description="GB of VRAM the server has (1 GB = 1024³ bytes), as people set it; null if not set")
+    ram_gb: float | None = Field(default=None, description="GB of system RAM the server has (1 GB = 1024³ bytes), as people set it; null if not set")
+
+
+# What is sent for a server's memory reaches `normalize_memory_gb` as it is,
+# so that a wrong value (text, true…) gets the field's own code, like any other field.
+MemoryGbInput = Annotated[Any, WithJsonSchema({"anyOf": [{"type": "number"}, {"type": "null"}]})]
 
 
 class ConnectionInput(BaseModel):
@@ -60,6 +74,8 @@ class ConnectionInput(BaseModel):
     chat_url: str | None = None
     mac_address: str | None = None
     wol_broadcast: str | None = None
+    vram_gb: MemoryGbInput = Field(default=None, description=f"GB of VRAM (1 GB = 1024³ bytes), more than 0 and up to {MEMORY_GB_MAX}")
+    ram_gb: MemoryGbInput = Field(default=None, description=f"GB of system RAM (1 GB = 1024³ bytes), more than 0 and up to {MEMORY_GB_MAX}")
 
 
 class InvalidConnection(InvalidFields):
@@ -211,6 +227,38 @@ def normalize_broadcast(raw: str | None) -> str | None:
         raise FieldError("broadcast_invalid", "Enter an IPv4 address, such as 192.168.1.255.") from None
 
 
+def normalize_memory_gb(raw: Any, *, code: str, memory: str, examples: str) -> float | None:
+    """GB of VRAM or RAM, rounded to one decimal. Empty means not set.
+
+    A number, or text such as "24" or "7,5". `code`, `memory` ("VRAM", "RAM")
+    and `examples` make the FieldError about the field it is for.
+    """
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return None
+    value = math.nan
+    if isinstance(raw, str) and MEMORY_GB_TEXT.fullmatch(raw.strip()):
+        value = float(raw.strip().replace(",", "."))
+    elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        with contextlib.suppress(OverflowError):  # an int too large for a float
+            value = float(raw)
+    gb = round(value, 1) if math.isfinite(value) else math.nan
+    if not 0 < gb <= MEMORY_GB_MAX:  # NaN fails this too
+        raise FieldError(
+            code,
+            f"Enter the {memory} in GB, a number from 0.1 to {MEMORY_GB_MAX} such as {examples}, or leave it empty.",
+            max=MEMORY_GB_MAX,
+        )
+    return gb
+
+
+def normalize_vram(raw: Any) -> float | None:
+    return normalize_memory_gb(raw, code="vram_invalid", memory="VRAM", examples="24 or 7.5")
+
+
+def normalize_ram(raw: Any) -> float | None:
+    return normalize_memory_gb(raw, code="ram_invalid", memory="RAM", examples="64 or 15.5")
+
+
 _NORMALIZERS = {
     "name": normalize_name,
     "url": normalize_url,
@@ -218,6 +266,8 @@ _NORMALIZERS = {
     "chat_url": normalize_chat_url,
     "mac_address": normalize_mac,
     "wol_broadcast": normalize_broadcast,
+    "vram_gb": normalize_vram,
+    "ram_gb": normalize_ram,
 }
 
 
