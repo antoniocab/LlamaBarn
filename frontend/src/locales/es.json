@@ -47,7 +47,7 @@
   "switcher.fleet_hint": "Un resumen de todos los servidores",
 
   "transfer.export": "Exportar",
-  "transfer.export_description": "Descarga todos los servidores en un archivo JSON, incluidos los usuarios y contraseñas de sus URL.",
+  "transfer.export_description": "Descarga los servidores en JSON sin los usuarios ni las contraseñas de las URL. Vuelve a introducirlos al importar.",
   "transfer.import": "Importar…",
 
   "health.checking": "Comprobando…",

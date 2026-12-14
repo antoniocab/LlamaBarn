@@ -8,7 +8,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StringConstraints, field_validator
 
-from .connections import Connection, SkippedEntry
+from .connections import Connection, SkippedEntry, redact_url
 from .ollama_client import parse_parameters, parse_time
 
 # Model names never contain whitespace; Ollama validates the rest.
@@ -62,8 +62,19 @@ class HealthResponse(BaseModel):
     local_ollama_url: str = Field(description="Where an Ollama on the same machine usually is")
 
 
+class PublicConnection(Connection):
+    """Only the storage model may contain HTTP credentials."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    @field_validator("url", "chat_url")
+    @classmethod
+    def hide_credentials(cls, value: str | None) -> str | None:
+        return redact_url(value) if value else value
+
+
 class ConnectionsResponse(BaseModel):
-    connections: list[Connection]
+    connections: list[PublicConnection]
 
 
 ErrorCode = Field(
@@ -90,11 +101,12 @@ class TestRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     url: str = Field(max_length=4096)
+    connection_id: str | None = None
 
 
 class TestResponse(BaseModel):
     ok: bool
-    url: str = Field(description="The URL as LlamaBarn would save it")
+    url: str = Field(description="The normalized URL without credentials")
     version: str | None = None
     error: str | None = None
     hint: str | None = None
@@ -154,9 +166,9 @@ class SkippedConnection(BaseModel):
 
 
 class ImportResponse(BaseModel):
-    imported: list[Connection]
+    imported: list[PublicConnection]
     skipped: list[SkippedConnection]
-    connections: list[Connection] = Field(description="Every saved server after the import")
+    connections: list[PublicConnection] = Field(description="Every saved server after the import")
 
 
 class RunningModel(BaseModel):

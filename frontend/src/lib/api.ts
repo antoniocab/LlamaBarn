@@ -43,7 +43,7 @@ export interface NodeStatus extends Failure {
 
 export interface TestResult extends Failure {
   ok: boolean
-  /** The URL as LlamaBarn would save it. */
+  /** The normalized URL without credentials. */
   url: string
   version: string | null
 }
@@ -435,7 +435,8 @@ export const api = {
   createConnection: (input: ConnectionInput) => json<Connection>('/api/connections', 'POST', input),
   updateConnection: (id: string, input: ConnectionInput) => json<Connection>(connectionPath(id), 'PUT', input),
   deleteConnection: (id: string) => json<{ status: string; id: string }>(connectionPath(id), 'DELETE'),
-  testConnection: (url: string) => json<TestResult>('/api/connections/test', 'POST', { url }),
+  testConnection: (url: string, connection_id?: string) =>
+    json<TestResult>('/api/connections/test', 'POST', { url, connection_id }),
   statuses: () => json<{ statuses: NodeStatus[] }>('/api/connections/status'),
   status: (id: string) => json<NodeStatus>(connectionPath(id, '/status')),
   // An empty JSON body: the API refuses anything a plain web form could send.

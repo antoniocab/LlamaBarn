@@ -14,7 +14,6 @@ import logging
 import math
 import os
 import re
-import shutil
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -25,7 +24,7 @@ from urllib.parse import urlsplit, urlunsplit
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, WithJsonSchema
 
 from .errors import FieldError, InvalidFields
-from .storage import StoreError, write_json_atomically
+from .storage import StoreError, write_json_atomically, write_text_atomically
 from .wol import MAC_PATTERN
 
 logger = logging.getLogger("llamabarn")
@@ -367,6 +366,12 @@ class ConnectionStore:
         """Read the file. Entries that cannot be used are left out, and the original is kept as .bak."""
         with self._lock:
             self._items = []
+            for path in (self.path, self._backup_path):
+                try:
+                    if not path.is_symlink() and path.is_file() and path.stat().st_mode & 0o077:
+                        path.chmod(PRIVATE_MODE)
+                except OSError:
+                    logger.warning("Could not restrict permissions on %s", path)
             try:
                 text = self.path.read_text(encoding="utf-8")
             except FileNotFoundError:
@@ -392,19 +397,16 @@ class ConnectionStore:
                 try:
                     item, fixed = self._from_file(entry, items)
                 except (InvalidConnection, ValidationError, TypeError, ValueError) as exc:
-                    logger.warning("Skipping connection #%d in %s: %s", index + 1, self.path, exc)
+                    logger.warning("Skipping connection #%d in %s: %s", index + 1, self.path, type(exc).__name__)
                     changed = True
                     continue
                 items.append(item)
                 changed = changed or fixed
             self._items = items
             if changed:
-                with contextlib.suppress(OSError):
-                    shutil.copyfile(self.path, self._backup_path)
-                    with contextlib.suppress(OSError):
-                        os.chmod(self._backup_path, PRIVATE_MODE)
-                    logger.warning("Kept the original file as %s", self._backup_path)
                 try:
+                    write_text_atomically(self._backup_path, text, PRIVATE_MODE)
+                    logger.warning("Kept the original file as %s", self._backup_path)
                     self._write(items)
                 except StoreError as exc:
                     logger.error("%s", exc)
@@ -420,12 +422,12 @@ class ConnectionStore:
             try:
                 normalized = normalize_url(value)
             except ValueError as exc:
-                logger.warning("Ignoring OLLAMA_URL=%r: %s", url, exc)
+                logger.warning("Ignoring OLLAMA_URL: %s", exc)
                 return None
             try:
                 chat = normalize_chat_url(chat_url)
             except ValueError as exc:
-                logger.warning("Ignoring CHAT_URL=%r: %s", chat_url, exc)
+                logger.warning("Ignoring CHAT_URL: %s", exc)
                 chat = None
             if any(redact_url(item.url) == redact_url(normalized) for item in self._items):
                 return None
@@ -452,11 +454,19 @@ class ConnectionStore:
             self._items = items
             return connection
 
-    def update(self, connection_id: str, data: ConnectionInput) -> Connection:
+    def update(self, connection_id: str, data: ConnectionInput, *, clear_credentials: bool = False) -> Connection:
         with self._lock:
-            if self.get(connection_id) is None:
+            current = self.get(connection_id)
+            if current is None:
                 raise ConnectionNotFound(connection_id)
             fields = clean_connection(data)
+            # Never transfer credentials to a different scheme, host, port or path.
+            for key in ("url", "chat_url"):
+                original = getattr(current, key)
+                if clear_credentials and fields[key]:
+                    fields[key] = redact_url(fields[key])
+                elif original and fields[key] == redact_url(original):
+                    fields[key] = original
             duplicates = find_duplicates(fields, self._items, exclude=connection_id)
             if duplicates:
                 raise DuplicateConnection(duplicates)

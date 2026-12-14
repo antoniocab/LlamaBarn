@@ -47,7 +47,7 @@
   "switcher.fleet_hint": "An overview of every server",
 
   "transfer.export": "Export",
-  "transfer.export_description": "Download every server as a JSON file, user names and passwords in their URLs included.",
+  "transfer.export_description": "Download all servers as JSON without URL usernames or passwords. Re-enter them after importing.",
   "transfer.import": "Import…",
 
   "health.checking": "Checking…",

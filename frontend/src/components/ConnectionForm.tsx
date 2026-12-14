@@ -178,7 +178,7 @@ export function ConnectionForm({
     const round = ++testRound.current
     setTest({ phase: 'testing' })
     try {
-      const result = await api.testConnection(values.url.trim())
+      const result = await api.testConnection(values.url.trim(), editing?.id)
       if (round === testRound.current) setTest({ phase: 'done', result })
     } catch (error) {
       if (round !== testRound.current) return

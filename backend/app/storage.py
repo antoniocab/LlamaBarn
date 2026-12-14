@@ -27,6 +27,11 @@ def write_json_atomically(path: Path, payload: Any, mode: int = 0o644) -> None:
     Raises StoreError.
     """
     text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+    write_text_atomically(path, text, mode)
+
+
+def write_text_atomically(path: Path, text: str, mode: int) -> None:
+    """Also used for backups that must preserve the original file contents."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.stem}-", suffix=".tmp")

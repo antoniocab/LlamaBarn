@@ -14,6 +14,7 @@ from typing import Annotated, Any
 import anyio
 import httpx
 from fastapi import Depends, FastAPI, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,6 +22,7 @@ from starlette.background import BackgroundTask
 
 from . import __version__, huggingface, wol
 from .benchmarks import BenchmarkStore, model_key, run_benchmark
+from .browser import BrowserProtection
 from .config import LOCALHOST_OLLAMA_URL, Settings, detect_local_ollama_url
 from .connections import (
     Connection,
@@ -54,6 +56,7 @@ from .schemas import (
     ModelRef,
     ModelsResponse,
     NodeStatus,
+    PublicConnection,
     RunningModel,
     RunningModelsResponse,
     SkippedConnection,
@@ -99,6 +102,12 @@ BACK_TO_APP = """
 
 def get_store(request: Request) -> ConnectionStore:
     return request.app.state.store
+
+
+async def strip_request_credentials(request: httpx.Request) -> None:
+    # HTTPX has already built the Authorization header. Keep credentials out of its URL logs.
+    if request.url.userinfo:
+        request.url = request.url.copy_with(userinfo=b"")
 
 
 def get_http(request: Request) -> httpx.AsyncClient:
@@ -262,7 +271,9 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             )
         except TimeoutError:
             app.state.local_ollama_url = LOCALHOST_OLLAMA_URL
-        app.state.http = httpx.AsyncClient(timeout=DEFAULT_TIMEOUT, transport=transport)
+        app.state.http = httpx.AsyncClient(
+            timeout=DEFAULT_TIMEOUT, transport=transport, event_hooks={"request": [strip_request_credentials]}
+        )
         count = len(store.list())
         logger.info(
             "LlamaBarn %s: %s in %s",
@@ -284,6 +295,14 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         redoc_url=None,
         openapi_url="/api/openapi.json",
     )
+
+    app.add_middleware(BrowserProtection, password=settings.password)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        # FastAPI's default response includes the rejected input, sometimes the entire body.
+        details = [{key: error[key] for key in ("loc", "msg", "type")} for error in exc.errors()]
+        return JSONResponse({"detail": details}, status_code=422)
 
     @app.exception_handler(AppError)
     async def app_error(_: Request, exc: AppError) -> JSONResponse:
@@ -356,7 +375,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         """The saved Ollama servers, in the order they were added."""
         return ConnectionsResponse(connections=store.list())
 
-    @app.post("/api/connections", response_model=Connection, status_code=201, tags=["connections"])
+    @app.post("/api/connections", response_model=PublicConnection, status_code=201, tags=["connections"])
     async def create_connection(body: ConnectionInput, store: Store) -> Connection:
         """Save a server. 409 if another one has the same URL or name, 422 if a field is wrong."""
         connection = store.create(body)
@@ -372,7 +391,7 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
     async def export_connections(store: Store) -> JSONResponse:
         """Every saved server as a file to download, to keep or to import elsewhere.
 
-        The file has the URLs as saved: user names and passwords in them included.
+        URL credentials are omitted. Enter them again after importing.
         """
         payload = ConnectionsResponse(connections=store.list()).model_dump(mode="json")
         day = datetime.now(timezone.utc).date().isoformat()
@@ -409,17 +428,21 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
         return StatusesResponse(statuses=[node_status(c, r) for c, r in zip(connections, results, strict=True)])
 
     @app.post("/api/connections/test", response_model=TestResponse, tags=["connections"])
-    async def test_connection(body: TestRequest, http: Http) -> TestResponse:
+    async def test_connection(body: TestRequest, http: Http, store: Store) -> TestResponse:
         """Check that an Ollama server answers at this URL, without saving anything."""
         try:
             url = normalize_url(body.url)
         except ValueError as exc:
             problem = exc if isinstance(exc, FieldError) else FieldError("url_invalid", str(exc))
             raise InvalidConnection({"url": problem}) from None
+        if body.connection_id:
+            saved = saved_connection(body.connection_id, store)
+            if url == redact_url(saved.url):
+                url = saved.url
         result = await probe(http, url, settings.test_timeout)
         return TestResponse(
             ok=result.online,
-            url=url,
+            url=redact_url(url),
             version=result.version,
             error=result.error,
             hint=result.hint,
@@ -427,15 +450,17 @@ def create_app(settings: Settings | None = None, *, transport: httpx.AsyncBaseTr
             error_params=result.error_params,
         )
 
-    @app.get("/api/connections/{connection_id}", response_model=Connection, tags=["connections"])
+    @app.get("/api/connections/{connection_id}", response_model=PublicConnection, tags=["connections"])
     async def get_connection(connection: Saved) -> Connection:
         """One saved server."""
         return connection
 
-    @app.put("/api/connections/{connection_id}", response_model=Connection, tags=["connections"])
-    async def update_connection(connection_id: str, body: ConnectionInput, store: Store) -> Connection:
+    @app.put("/api/connections/{connection_id}", response_model=PublicConnection, tags=["connections"])
+    async def update_connection(
+        connection_id: str, body: ConnectionInput, store: Store, clear_credentials: bool = False
+    ) -> Connection:
         """Change a server. Its own URL and name don't count as duplicates."""
-        connection = store.update(connection_id, body)
+        connection = store.update(connection_id, body, clear_credentials=clear_credentials)
         logger.info("Updated connection “%s” (%s)", connection.name, redact_url(connection.url))
         return connection
 

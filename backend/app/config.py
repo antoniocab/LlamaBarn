@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import socket
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_PORT = 11450
@@ -84,6 +84,11 @@ class Settings:
     chat_url: str | None = None
     health_timeout: float = HEALTH_TIMEOUT
     test_timeout: float = TEST_TIMEOUT
+    password: str | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.password is not None and not self.password.strip():
+            raise ValueError("LLAMABARN_PASSWORD cannot contain only whitespace")
 
     @property
     def connections_file(self) -> Path:
@@ -102,6 +107,7 @@ class Settings:
         port = os.environ.get("PORT", "").strip()
         data_dir = os.environ.get("DATA_DIR", "").strip()
         return cls(
+            password=os.environ.get("LLAMABARN_PASSWORD") or None,
             port=int(port) if port else DEFAULT_PORT,
             data_dir=Path(data_dir) if data_dir else DEFAULT_DATA_DIR,
             ollama_url=os.environ.get("OLLAMA_URL", "").strip() or None,

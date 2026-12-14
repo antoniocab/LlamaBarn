@@ -23,6 +23,8 @@ If you already interact with your local models through coding agents, IDEs, or A
 
 ## Features
 
+- **Optional shared password:** Protect the dashboard and API with the browser's built-in login prompt. See [Security](#security).
+
 - **All Your Ollama Servers in One Place:** Add every machine on your LAN or VPN from the web UI—a short welcome wizard sets up the first one. Each server has a name and a color, shows whether it is online, and every pull, change, or delete names the server it acts on.
 - **Fleet Overview:** *All servers*, at the top of the server menu, shows every server side by side: whether it is online, its Ollama version, the models it has in memory with their GPU / RAM split and an **Unload** button, how many models it has, and the disk they take. A server that doesn't answer says why, with **Retry** and, if it has a MAC address, **Wake Server**. **Open** goes to its full page.
 - **Live VRAM / RAM Monitor:** See loaded models in real time (`/api/ps`), inspect their GPU vs. CPU memory split, check remaining `keep_alive` timers, and unload models from VRAM in one click. **Pin in VRAM** keeps a loaded model in memory until you unload it (`keep_alive: -1`). Give a server its VRAM and RAM (optional) to see the memory in use against them, here and in the fleet overview, marked when it is nearly full or past it.
@@ -65,6 +67,13 @@ If you already interact with your local models through coding agents, IDEs, or A
   <img src="docs/screenshots/benchmark.png" alt="The last benchmark of qwen3:32b on GPU Server: 38.6 tok/s generating, 612 tok/s reading the prompt, and a 21 ms load time, as it was already in memory" width="358">
   <img src="docs/screenshots/palette.png" alt="The command palette: the servers with their status, actions such as pulling a model or switching to Spanish, and the models on GPU Server" width="402">
 </p>
+
+## What's New in v1.2.3
+
+- **Local access by default.** Docker Compose now publishes the dashboard on `127.0.0.1`. You can still manage Ollama servers across your LAN or VPN. To open the dashboard from other devices, see [Upgrading from v1.2.2](#upgrading-from-v122).
+- **Optional password.** Set `LLAMABARN_PASSWORD` to protect the dashboard and API with the browser's login prompt. Sign in as `admin` over HTTPS or an encrypted VPN. Leave the password unset to keep using your existing network access controls.
+- **Private credentials.** API responses and exports omit usernames and passwords embedded in URLs. Editing a server keeps its credentials when the URL stays the same. Re-enter credentials after importing an export.
+- **Browser protections.** LlamaBarn blocks cross-origin browser requests that change data and prevents other pages from embedding the dashboard.
 
 ## What's New in v1.2.2
 
@@ -118,6 +127,10 @@ To keep the tool fast, focused, and easy to maintain, LlamaBarn intentionally ex
 
 ## Quick Start (Docker Compose)
 
+**Using several Ollama servers?** You can keep the dashboard local and connect to all of them. Before sharing the dashboard with other devices, [set a password and secure the network connections](#security).
+
+**Upgrading or using a LAN?** Compose now publishes the dashboard on the Docker host's loopback address by default. To access it from other trusted devices, put `LLAMABARN_BIND_IP=192.168.1.50` in the project's `.env` file, replacing the example with the Docker host's own LAN or VPN IPv4 address. Recreate the container with `docker compose up -d --build`. This setting does not affect which Ollama servers the dashboard can reach.
+
 1. Clone the repository:
    ```bash
    git clone https://github.com/antoniocab/llamabarn.git
@@ -137,7 +150,7 @@ To keep the tool fast, focused, and easy to maintain, LlamaBarn intentionally ex
 
 Add more servers later from the server menu at the top (**Add Connection**), where each one can also be edited or removed. They are saved in `./data/connections.json`, which the compose file mounts, so they survive rebuilds and upgrades.
 
-The same menu has **Export**, which downloads every saved server as a JSON file, and **Import…**, which adds the servers of such a file. Servers already saved (same URL or same name) and entries that aren't valid are skipped, and LlamaBarn lists which ones and why. Moving to a new machine? The welcome wizard can import the file too. A copy of `connections.json` works as well.
+The same menu has **Export**, which downloads every saved server as a JSON file without URL usernames or passwords, and **Import…**, which adds the servers of such a file. Servers already saved (same URL or same name) and entries that aren't valid are skipped, and LlamaBarn lists which ones and why. Moving to a new machine? The welcome wizard can import the file too. A copy of `connections.json` works as well.
 
 <p align="center">
   <img src="docs/screenshots/servers.png" alt="The server menu: All servers at the top, then GPU Server (the current one) and Laptop online, Workstation offline with a Wake Server button, and Add Connection, Import… and Export" width="649">
@@ -165,7 +178,11 @@ Run `git pull` and `docker compose up -d`. Saved servers carry over: a `connecti
 
 ### Upgrading from v1.2.1
 
-Run `git pull` and `docker compose up -d`. An existing `connections.json` becomes readable only by LlamaBarn's user the next time LlamaBarn saves it, such as when you add, edit or remove a server.
+Run `git pull` and `docker compose up -d`. On startup LlamaBarn attempts to restrict existing connections files and backups to the owner. Check the logs for permission warnings.
+
+### Upgrading from v1.2.2
+
+If you access the dashboard remotely, set `LLAMABARN_BIND_IP` in `.env` to the Docker host's LAN or VPN address before upgrading. Review [Security](#security), then run `git pull` and `docker compose up -d --build`. Saved connections and their credentials carry over. Keep older exports private because they can contain passwords.
 
 ### `docker-compose.yml` Reference
 
@@ -176,12 +193,14 @@ services:
     pull_policy: build
     container_name: llamabarn
     ports:
-      - "11450:11450"
+      - "${LLAMABARN_BIND_IP:-127.0.0.1}:11450:11450"
     environment:
       # Optional: a first server to add while ./data/connections.json has none.
       # Leave them empty to add every server from the web UI.
       - OLLAMA_URL=${OLLAMA_URL:-}
       - CHAT_URL=${CHAT_URL:-}
+      # Set a strong password in .env to require HTTP Basic login as admin.
+      - LLAMABARN_PASSWORD=${LLAMABARN_PASSWORD:-}
     volumes:
       # LlamaBarn's files, kept across rebuilds and upgrades: the saved servers
       # (connections.json), the last benchmarks (benchmarks.json) and the presets
@@ -191,9 +210,8 @@ services:
       - "host.docker.internal:host-gateway"
     # Wake-on-LAN sends a broadcast, which doesn't leave Docker's default bridge
     # network. To wake machines, on a Linux host, uncomment the next line and
-    # remove "ports:" above: LlamaBarn then shares the host's network, listens
-    # on its port 11450, and reaches an Ollama on the same machine at
-    # http://localhost:11434.
+    # remove "ports:" above. Host networking bypasses the port binding.
+    # Also add LLAMABARN_HOST=127.0.0.1 under environment to keep access local.
     # network_mode: host
     restart: unless-stopped
 ```
@@ -202,6 +220,8 @@ services:
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
+| `LLAMABARN_PASSWORD` | *(empty)* | Set a strong, unique password to enable HTTP Basic authentication for the shared `admin` user. Empty disables authentication. |
+| `LLAMABARN_BIND_IP` | `127.0.0.1` | Host address for the published Compose port in bridge mode. |
 | `OLLAMA_URL` | *(empty)* | Optional. A first server to add when none is saved, named after its host (`Local Ollama` for this machine). If the list is empty again at a later start, it is added again: unset it to get the welcome wizard back. |
 | `CHAT_URL` | *(empty)* | Optional. The chat URL of that first server, with `{model}` where the model name goes, e.g. `http://192.168.1.50:3000/?models={model}`. |
 | `DATA_DIR` | `/data` in the image, `./data` in a checkout | Folder of `connections.json`, the saved servers, `benchmarks.json`, the last benchmark of each model, and `presets.json`, the presets you saved. |
@@ -221,7 +241,7 @@ LlamaBarn can switch on a machine that is asleep or off, so a GPU workstation do
   <img src="docs/screenshots/wake.png" alt="Waking up Workstation: a Wake-on-LAN packet sent to AA:BB:CC:DD:EE:FF, a check every 3 seconds, 7 of 60 seconds gone, and Stop waiting" width="816">
 </p>
 
-The packet is a broadcast, so LlamaBarn has to be on the same network as the machine. Docker's default bridge network keeps broadcasts inside: on a Linux host, uncomment `network_mode: host` in `docker-compose.yml` and remove `ports:` (LlamaBarn then listens on the host's port 11450). Broadcasts don't cross routers or most VPNs either.
+The packet is a broadcast, so LlamaBarn has to be on the same network as the machine. Docker's default bridge network keeps broadcasts inside: on a Linux host, uncomment `network_mode: host` in `docker-compose.yml` and remove `ports:`. Set `LLAMABARN_HOST=127.0.0.1` in the container environment to keep the dashboard local because host mode bypasses port publishing. Broadcasts don't cross routers or most VPNs either.
 
 ## Guided and expert mode
 
@@ -264,13 +284,29 @@ Errors answer with `detail`, in English, and with a `code` and its `params` for 
 
 ## Security
 
-LlamaBarn has no accounts or login. Run it on your LAN or a private VPN (WireGuard, Tailscale) only, **never exposed to the public Internet**: anyone who can open it can
+### Protect the dashboard
+
+Authentication is optional and disabled by default. To enable it with Docker Compose, set `LLAMABARN_PASSWORD` in the project's `.env` file to a long, unique password from a password manager. Use single quotes around the value to preserve literal dollar signs. Keep the file private and run `docker compose up -d --build`. For a direct Python launch, export the variable before starting the process. Sign in as `admin` using the browser prompt. Change the password and recreate the container to revoke the old password.
+
+All users share the same administrative privileges. The dashboard, static files, API, API docs, and exports require the password when enabled. Scripts must use HTTP Basic authentication. For example, `curl -u admin http://127.0.0.1:11450/api/health` prompts for the password. Docker checks `GET /healthz`, which returns an empty 204 response without credentials.
+
+[HTTP Basic](https://www.rfc-editor.org/rfc/rfc7617) does not encrypt credentials. For LAN access, use an HTTPS reverse proxy or an encrypted VPN. Keep the backend port accessible only through the protected route. Do not expose the dashboard to the public Internet.
+
+### Protect each Ollama server
+
+[Ollama's local API](https://docs.ollama.com/api/authentication) accepts requests without a login. Restrict each server's Ollama port to the LlamaBarn host and any other trusted clients that need direct access. Otherwise devices can bypass the dashboard. Use an authenticated HTTPS proxy if the network is untrusted.
+
+Anyone with dashboard access can
 
 - pull, change, and delete models on every saved server;
 - add servers, which makes the LlamaBarn host connect to any address they enter, including other services on your network;
 - send Wake-on-LAN packets.
 
-Don't forward port 11450 on your router. Note that a server URL with a user name and password (`http://user:pass@host:11434`) is stored as typed in `connections.json`, which LlamaBarn writes readable only by the user it runs as (mode 0600, like its `.bak`). An export file has it too: keep exports as private.
+Don't forward port 11450 on your router. Note that a server URL with a user name and password (`http://user:pass@host:11434`) is stored as typed in `connections.json`, which LlamaBarn writes readable only by the user it runs as (mode 0600, like its `.bak`). API responses and new exports omit the username and password from both Ollama and chat URLs. Re-enter Ollama credentials after importing. Chat links open without embedded credentials, so sign in at the chat app. Keep old exports private. Avoid secrets in paths or query strings, which remain visible.
+
+When editing a server, the original credentials are retained only for an unchanged URL. Supply a full URL with new credentials to replace them. To remove credentials from both URLs, send the connection fields with `PUT /api/connections/{id}?clear_credentials=true`. Browser requests that change data must come from the dashboard's origin. Use HTTPS for remote access and restrict access to trusted users.
+
+Running `python -m app` directly defaults to `127.0.0.1`. Set `LLAMABARN_HOST` to change the listening address. The Docker image listens on all interfaces inside the container. With host networking, set `LLAMABARN_HOST=127.0.0.1` under `environment` to retain local access only. See [Docker port publishing](https://docs.docker.com/engine/network/port-publishing/) for network and version caveats.
 
 The Hugging Face search is the only feature that has LlamaBarn itself reach the Internet: when you use it, the LlamaBarn host sends what you type to `huggingface.co`, with no account or token. Downloads go from Hugging Face to your Ollama server, as with any `ollama pull`.
 

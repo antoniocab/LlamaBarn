@@ -29,7 +29,7 @@ describe('exporting', () => {
     expect(link).toHaveAttribute('href', '/api/connections/export')
     expect(link).toHaveAttribute('download')
     expect(link).toHaveAccessibleDescription(
-      'Download every server as a JSON file, user names and passwords in their URLs included.',
+      'Download all servers as JSON without URL usernames or passwords. Re-enter them after importing.',
     )
   })
 })
@@ -101,7 +101,7 @@ describe('importing from the server menu', () => {
     const { user } = renderApp({ locale: 'es' })
     await user.click(await screen.findByRole('button', { name: /cambiar de servidor$/ }))
     expect(screen.getByRole('link', { name: 'Exportar' })).toHaveAccessibleDescription(
-      'Descarga todos los servidores en un archivo JSON, incluidos los usuarios y contraseñas de sus URL.',
+      'Descarga los servidores en JSON sin los usuarios ni las contraseñas de las URL. Vuelve a introducirlos al importar.',
     )
     await user.click(screen.getByRole('button', { name: 'Importar…' }))
     await user.upload(fileField(), exportFile(mixed))

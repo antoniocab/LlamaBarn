@@ -19,3 +19,5 @@ docs
 PLAN.md
 README.md
 LICENSE
+**/.env
+**/.env.*

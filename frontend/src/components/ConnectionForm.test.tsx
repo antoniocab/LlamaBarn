@@ -263,6 +263,13 @@ describe('memory', () => {
 describe('Test Connection', () => {
   const status = () => screen.getByRole('status')
 
+  it('names the saved connection so the backend can test it with its stored credentials', async () => {
+    const backend = fakeBackend()
+    const { user } = setup({ editing: gpu })
+    await user.click(screen.getByRole('button', { name: 'Test Connection' }))
+    expect(backend.calls[0].body).toEqual({ url: gpu.url, connection_id: gpu.id })
+  })
+
   it('reports the Ollama version it found', async () => {
     const backend = fakeBackend()
     const { user } = setup()
