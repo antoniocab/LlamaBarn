@@ -222,6 +222,7 @@ services:
 | :--- | :--- | :--- |
 | `LLAMABARN_PASSWORD` | *(empty)* | Set a strong, unique password to enable HTTP Basic authentication for the shared `admin` user. Empty disables authentication. |
 | `LLAMABARN_BIND_IP` | `127.0.0.1` | Host address for the published Compose port in bridge mode. |
+| `LLAMABARN_HOST` | `0.0.0.0` in the image, `127.0.0.1` with `python -m app` | Address the LlamaBarn server listens on (useful when running `python -m app` directly or using `network_mode: host` for Wake-on-LAN), whereas `LLAMABARN_BIND_IP` sets the host IP for the published Compose port in bridge mode. |
 | `OLLAMA_URL` | *(empty)* | Optional. A first server to add when none is saved, named after its host (`Local Ollama` for this machine). If the list is empty again at a later start, it is added again: unset it to get the welcome wizard back. |
 | `CHAT_URL` | *(empty)* | Optional. The chat URL of that first server, with `{model}` where the model name goes, e.g. `http://192.168.1.50:3000/?models={model}`. |
 | `DATA_DIR` | `/data` in the image, `./data` in a checkout | Folder of `connections.json`, the saved servers, `benchmarks.json`, the last benchmark of each model, and `presets.json`, the presets you saved. |
@@ -277,7 +278,7 @@ The REST API behind the interface is documented at `http://localhost:11450/api/d
 - `POST /api/models/show?connection_id=…` with `{"model": "qwen3:8b"}` answers with the model's details, its `modelfile` and its prompt `template` included.
 - `POST /api/models/copy?connection_id=…` with `{"source": "qwen3:8b", "destination": "qwen3:8b-copy"}` saves a model under a second name (Ollama's `/api/copy`). A model that already has that name is replaced; the model's own name is refused.
 - `GET /api/presets` lists the presets you saved. `POST /api/presets` with `{"name": "Long context", "description": "For big repos", "parameters": {"num_ctx": 32768, "temperature": 0.6}, "system": null}` saves one, `PUT /api/presets/{id}` changes it, and `DELETE /api/presets/{id}` removes it. Names are unique, ignoring case; `system: null` leaves the model's system prompt as it is.
-- `POST /api/connections` and `PUT /api/connections/{id}` take `vram_gb` and `ram_gb`, optional: a number of GB (1 GB = 1024³ bytes) from 0.1 to 4096, kept to one decimal, or `null`.
+- `POST /api/connections` and `PUT /api/connections/{id}` take `vram_gb` and `ram_gb`, optional: a number of GB (1 GB = 1024³ bytes) from 0.1 to 4096, kept to one decimal, or `null`. `PUT /api/connections/{id}` also accepts the optional `?clear_credentials=true` query parameter to strip embedded credentials from the saved URLs (see [Security](#security)).
 - `GET /api/connections/export` downloads the saved servers; `POST /api/connections/import` with `{"connections": [...]}` adds them, and answers with the servers `imported` and the entries `skipped`, with the reason for each.
 
 Errors answer with `detail`, in English, and with a `code` and its `params` for programs that need to tell them apart.
